@@ -132,40 +132,39 @@ except HoldoutError as error:
 the most trials, and the number of looks at the holdout. Each tile names the signal behind its
 figure and links to that trial's tearsheet.
 
-A row takes two lines. The first names the signal, which links to its tearsheet, followed by the
-trial's note. The second gives the parameters, starting with those that differ between the trials
-of that signal, so that the part of a long line that fits is the part that tells two trials apart.
-Both lines are cut to the column. Click the line of parameters to open the row: it then shows what
-the signal bets on, the whole note, every parameter, the data (sample, window, bar length, assets,
-horizons, your `context` and the identifier) and links to the tearsheet and the record. When the
-trials listed have bars of different lengths, each row says its own beside the name, because a
-horizon of 24 bars is a day of hourly bars and a month of daily ones. A holdout trial carries a
-badge, with the number of looks when its family has had more than one.
+A row takes one line. It names the signal, which links to its tearsheet, followed by the trial's
+note, cut to the column. Click the arrow beside the signal to open the row: it then shows what the
+signal bets on, the whole note, every parameter (those that differ between the trials of the signal
+in bold), the data (sample, window, bar length, assets, horizons, your `context` and the identifier)
+and links to the tearsheet and the record. When the trials listed have bars of different lengths,
+each row says its own beside the name, because a horizon of 24 bars is a day of hourly bars and a
+month of daily ones. A holdout trial carries a badge, with the number of looks when its family has
+had more than one.
 
-The page opens on the overview: the cross-sectional rank IC drawn as a dot with its 95% interval on
-one axis shared by every row, its z-statistic and its p-value times the family's trial count
-(`p × trials`); the time-series rank IC and the cosine IC, each with its `p × trials`; and the
-family's trial count. A `p × trials` at or below 0.05 is bold, to be found, not to be believed. The
-buttons above the table switch to one group of columns at a time, or to all of them:
+The page opens on the overview: the cross-sectional rank IC, its z-statistic and its p-value times
+the family's trial count (`p × trials`); the time-series rank IC and the cosine IC, each with its
+`p × trials`; and the family's trial count. A `p × trials` at or below 0.05 is bold, to be found,
+not to be believed. The buttons above the table switch to the columns of one analysis, which add
+each estimate's 95% interval, or to all of them:
 
 | View | Columns | `show` |
 |---|---|---|
 | Overview | each estimate with its `p × trials`, and the trial count | (absent) |
-| Cross-sectional | rank IC with its interval, z, p, `p × trials`, trials, sample | `cs,testing` |
-| Time-series | rank IC with its interval, t, p, `p × trials`, trials, sample | `ts,testing` |
-| Cosine | cosine IC with its interval, t, p, `p × trials`, timing part, trials, sample | `cosine,testing` |
-| Data | window, bar length, assets, your `context`, creation time | `data` |
-| All | every column; the table then scrolls sideways | `cs,ts,cosine,data,testing` |
+| Cross-sectional | rank IC, 95% interval, z, p, `p × trials`, trials, sample | `cs,testing` |
+| Time-series | rank IC, 95% interval, t, p, `p × trials`, trials, sample | `ts,testing` |
+| Cosine | cosine IC, 95% interval, t, p, `p × trials`, timing part, trials, sample | `cosine,testing` |
+| All | every column; the table then scrolls sideways | `cs,ts,cosine,testing` |
 
-The cross-sectional interval is the Newey–West normal interval; the time-series ones are
-block-bootstrap intervals of the mean over assets, and are drawn hollow and alone when the bootstrap
-was off. `show` in the address takes any combination of the group names `cs`, `ts`, `cosine`,
-`data` and `testing`: `?show=ts` lists the signal and the time-series group, and `?show=` the
+The data of a trial (window, bar length, assets, your `context`, creation time) are in the details
+of its row, not in a column. The cross-sectional interval is the Newey–West normal interval; the
+time-series ones are block-bootstrap intervals of the mean over assets, and are a dash when the
+bootstrap was off. `show` in the address takes any combination of the group names `cs`, `ts`,
+`cosine` and `testing`: `?show=ts` lists the signal and the time-series group, and `?show=` the
 signal alone. Hide the multiple-testing columns with care: the intervals do not account for the
 alternatives tried, and the page says so while the trial count is hidden. A column that the list is
 sorted by (other than `created_at`) stays visible in every view.
 
-Sort by any column from its heading; when the column is a statistic the rows are numbered from its
+Sort by any column but an interval from its heading; when the column is a statistic the rows are numbered from its
 best value, with equal values sharing a rank. While the table fits the window, its headings stay in
 view as the rows scroll. Choose the horizon above the table: up to six horizons are buttons, and
 more are a menu that gives the number of trials evaluated at each. A trial that was not evaluated
