@@ -11,7 +11,6 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from datetime import datetime
-from math import floor, log10
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -25,14 +24,17 @@ from alphatonic.study import DESCENDING, Study
 COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("signal", "Signal", "Trial"),
     ("cs_ic", "Rank IC", "Cross-sectional"),
+    ("cs_ci", "95% interval", "Cross-sectional"),
     ("cs_z", "z", "Cross-sectional"),
     ("cs_p", "p", "Cross-sectional"),
     ("adjusted_p", "p × trials", "Cross-sectional"),
     ("ts_ic", "Rank IC", "Time-series"),
+    ("ts_ci", "95% interval", "Time-series"),
     ("ts_t", "t", "Time-series"),
     ("ts_p", "p", "Time-series"),
     ("ts_adjusted_p", "p × trials", "Time-series"),
     ("ts_cosine", "Cosine", "Cosine"),
+    ("ts_cosine_ci", "95% interval", "Cosine"),
     ("ts_cosine_t", "t", "Cosine"),
     ("ts_cosine_p", "p", "Cosine"),
     ("ts_cosine_adjusted_p", "p × trials", "Cosine"),
@@ -44,40 +46,38 @@ COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("trials", "Trials", "Multiple testing"),
     ("sample", "Sample", "Multiple testing"),
 )
-"""The sortable columns of the page by board column, with their headings and groups, in display
-order. The caller's context keys join the `Data` group after `assets`."""
+"""The columns of the page by board column, with their headings and groups, in display order.
+Every column but those of `INTERVALS` sorts the page. The caller's context keys join the `Data`
+group after `assets`."""
 
 NAMES: dict[str, str] = {
+    "cs_ci": "Newey–West 95% interval of the rank IC",
     "cs_z": "z-statistic of the rank IC",
     "cs_p": "p-value of the rank IC",
+    "ts_ci": "Block-bootstrap 95% interval of the mean rank IC over assets",
     "ts_t": "t-statistic of the rank IC",
     "ts_p": "p-value of the rank IC",
+    "ts_cosine_ci": "Block-bootstrap 95% interval of the mean cosine IC over assets",
     "ts_cosine_t": "t-statistic of the cosine IC",
     "ts_cosine_p": "p-value of the cosine IC",
 }
-"""What the columns headed by a single letter hold, for their tooltips and for the line that
-explains a ranking."""
+"""What the columns with a terse heading hold, for their tooltips and for the line that explains
+a ranking."""
 
 GROUPS: dict[str, str] = {
     "Cross-sectional": "cs",
     "Time-series": "ts",
     "Cosine": "cosine",
-    "Data": "data",
     "Multiple testing": "testing",
 }
 """The groups of columns that can be shown or hidden, by group heading, with the name that the
-`show` parameter uses. The `Trial` group, which names the row, is always shown."""
+`show` parameter uses. The `Trial` group, which names the row, is always shown. The `Data` group
+is in no view, because a row's details give the data; one of its columns is shown only while the
+page is sorted by it."""
 
-PLOTS: dict[str, tuple[str, str]] = {
-    "cs_ic": ("cs_ci", "Rank IC"),
-    "ts_ic": ("ts_ci", "Time-series rank IC"),
-    "ts_cosine": ("ts_cosine_ci", "Time-series cosine IC"),
-}
-"""The columns drawn as a dot with an interval, each with the prefix of its interval's keys in
-[`Study.to_dict`][alphatonic.Study.to_dict] and the name of the estimate in the text of the mark."""
-
-INTERVALS: dict[str, str] = {"cs": "95% interval", "ts": "95% bootstrap interval"}
-"""What to call the interval of a plotted column, by the first two letters of its key."""
+INTERVALS: tuple[str, ...] = ("cs_ci", "ts_ci", "ts_cosine_ci")
+"""The columns that give an estimate's 95% interval, each the prefix of the interval's
+`_lower` and `_upper` keys in [`Study.to_dict`][alphatonic.Study.to_dict]. They do not sort."""
 
 OVERVIEW: tuple[str, ...] = (
     "cs_ic",
@@ -90,15 +90,15 @@ OVERVIEW: tuple[str, ...] = (
     "trials",
 )
 """The columns of the default view, beside the signal: the estimate of each analysis with its
-p-value times the family's trial count, and that count. The rest of a group is one view away."""
+p-value times the family's trial count, and that count. The rest of a group, its interval
+among them, is one view away."""
 
 VIEWS: tuple[tuple[str, str | None], ...] = (
     ("Overview", None),
     ("Cross-sectional", "cs,testing"),
     ("Time-series", "testing,ts"),
     ("Cosine", "cosine,testing"),
-    ("Data", "data"),
-    ("All", "cosine,cs,data,testing,ts"),
+    ("All", "cosine,cs,testing,ts"),
 )
 """The views the page offers, each with the value of `show` that asks for it: names of `GROUPS`
 in alphabetical order, or `None` for the columns of `OVERVIEW`."""
@@ -152,8 +152,8 @@ def render_board(
         signal: Show only the trials of this signal.
         bar: Show only the trials whose bars have this length, named as the page names it, such
             as `1h`, `1d` or `business day`.
-        show: The column groups to show, as names of `GROUPS` (`cs`, `testing`, `ts`, `cosine`,
-            `data`), in one string separated by commas or in several. Names that are not
+        show: The column groups to show, as names of `GROUPS` (`cs`, `testing`, `ts`,
+            `cosine`), in one string separated by commas or in several. Names that are not
             groups are ignored, and an empty string shows only the trial. Default: the overview,
             which is each analysis's estimate with its `p × trials`, and the trial count. A
             column that the page is sorted by, other than `created_at`, is shown whatever the
@@ -183,8 +183,9 @@ def render_board(
             "heading": heading,
             "name": NAMES.get(key),
             "group": group,
-            "numeric": key in {"cs_ic", "cs_z", "cs_p", "trials", "adjusted_p", "assets"}
+            "numeric": key in {"cs_ic", "cs_ci", "cs_z", "cs_p", "trials", "adjusted_p", "assets"}
             or key.startswith("ts_"),
+            "sortable": key not in INTERVALS,
             "order": _next_order(key, data["sort"], data["descending"]),
         }
         for key, heading, group in [*COLUMNS[:position], *((k, k, "Data") for k in keys)]
@@ -198,7 +199,11 @@ def render_board(
         column
         for column in columns
         if column["group"] == "Trial"
-        or (column["key"] in OVERVIEW if chosen_groups is None else GROUPS[column["group"]] in on)
+        or (
+            column["key"] in OVERVIEW
+            if chosen_groups is None
+            else GROUPS.get(column["group"]) in on
+        )
         or column["key"] == forced
     ]
     # The overview is the default, which a link leaves unsaid.
@@ -266,17 +271,7 @@ def render_board(
         }
         return "?" + urlencode({key: value for key, value in query.items() if value is not None})
 
-    # The scale is that of every trial at this horizon, so that choosing a signal moves no mark.
-    extents = {
-        key: extent
-        for key, (prefix, _) in PLOTS.items()
-        if (extent := _extent(data["trials"], key, prefix)) is not None
-    }
-    # One graphic carries a row's headline number; a view of whole groups draws each of its own.
     keys_shown = {column["key"] for column in visible}
-    drawn = [key for key in PLOTS if key in extents and key in keys_shown]
-    if chosen_groups is None:
-        drawn = drawn[:1]
     larger = RANKED.get(data["sort"])
     ranks = _ranks([row[data["sort"]] for row in listed], larger) if larger is not None else None
     tiles = _tiles(listed, data)
@@ -289,12 +284,7 @@ def render_board(
                 for name, value in trial["parameters"].items()
                 if name in varying[trial["signal"]]
             },
-            "fixed": {
-                name: value
-                for name, value in trial["parameters"].items()
-                if name not in varying[trial["signal"]]
-            },
-            "plots": {key: _plot(trial, key, extents.get(key)) for key in PLOTS},
+            "intervals": {key: _interval(trial, key) for key in INTERVALS},
             "rank": None if ranks is None else ranks[i],
         }
         for i, trial in enumerate(listed)
@@ -323,8 +313,6 @@ def render_board(
             shown_groups=shown_groups,
             horizons=horizons,
             segmented=len(horizons) <= SEGMENTS,
-            drawn=drawn,
-            plotted=list(PLOTS),
             testing_hidden=chosen_groups is not None
             and "testing" not in on
             and bool({"cs", "ts", "cosine"} & on),
@@ -340,8 +328,6 @@ def render_board(
             everything=everything,
             mixed_bars=mixed_bars,
             link=link,
-            extents={key: f"{extent:g}" for key, extent in extents.items()},
-            intervals=INTERVALS,
             ranked_by=ranked_by,
             holdout_uses=sum(family["holdout_uses"] for family in families.values()),
             significant=SIGNIFICANT,
@@ -404,8 +390,7 @@ def _varying(trials: list[dict[str, Any]]) -> dict[str, set[str]]:
     """The parameters that tell the trials of a signal apart, by signal.
 
     A parameter varies if two trials of the signal give it different values, or only some give it
-    at all. A signal with one trial has none. The page names these first in a row, where the
-    line is cut to fit.
+    at all. A signal with one trial has none. The details of a row set these in bold.
     """
     parameters: dict[str, list[dict[str, Any]]] = {}
     for trial in trials:
@@ -437,13 +422,6 @@ def _ranks(values: list[float | None], larger: bool) -> list[int | None]:
     return ranks
 
 
-def _nice(value: float) -> float:
-    """Round a positive number up to 1, 2, 5 or 10 times a power of ten."""
-    exponent = floor(log10(value))
-    step = next(step for step in (1, 2, 5, 10) if step * 10.0**exponent >= value)
-    return float(f"{step * 10.0**exponent:.12g}")
-
-
 def _chosen(show: str | Sequence[str] | None) -> set[str] | None:
     """The group names asked for, or `None` for the default of every group."""
     if show is None:
@@ -452,37 +430,14 @@ def _chosen(show: str | Sequence[str] | None) -> set[str] | None:
     return {name.strip() for part in parts for name in part.split(",")} & set(GROUPS.values())
 
 
-def _extent(trials: list[dict[str, Any]], key: str, prefix: str) -> float | None:
-    """Half the width of a column's axis: the reach of any estimate or interval, rounded up.
+def _interval(trial: dict[str, Any], key: str) -> str:
+    """A trial's 95% interval in a column of `INTERVALS`, as `[lower, upper]` to three decimals.
 
-    The axis runs from minus to plus this value around zero, the same for every row. It is `None`
-    if no trial has an estimate in the column at the horizon, or all of them are zero.
+    An undefined interval (the bootstrap was off, or there were too few observations) is an en
+    dash, as every undefined statistic on the page is, so that it is not read as an exact estimate.
     """
-    keys = (key, f"{prefix}_lower", f"{prefix}_upper")
-    reach = max((abs(t[k]) for t in trials for k in keys if t[k] is not None), default=0.0)
-    return _nice(reach) if reach > 0 else None
-
-
-def _plot(trial: dict[str, Any], key: str, extent: float | None) -> dict[str, Any] | None:
-    """Place a trial's estimate and its 95% interval on the column's axis, in percent of its width.
-
-    `low` and `high` are `None` when the interval is undefined: the estimate is then drawn alone
-    and hollow, because a dot without a whisker would suggest that it is exact.
-    """
-    prefix, name = PLOTS[key]
-    interval = INTERVALS[key[:2]]
-    estimate, lower, upper = trial[key], trial[f"{prefix}_lower"], trial[f"{prefix}_upper"]
-    if estimate is None or extent is None:
-        return None
-
-    def place(value: float) -> float:
-        return round(50 + 50 * value / extent, 2)
-
-    if lower is None or upper is None:
-        text = f"{name} {estimate:.4f}; the {interval} is undefined at this horizon"
-        return {"at": place(estimate), "low": None, "high": None, "text": text}
-    text = f"{name} {estimate:.4f}, {interval} {lower:.4f} to {upper:.4f}"
-    return {"at": place(estimate), "low": place(lower), "high": place(upper), "text": text}
+    lower, upper = trial[f"{key}_lower"], trial[f"{key}_upper"]
+    return "–" if lower is None or upper is None else f"[{lower:.3f}, {upper:.3f}]"
 
 
 def _tiles(rows: list[dict[str, Any]], data: dict[str, Any]) -> list[dict[str, Any]]:

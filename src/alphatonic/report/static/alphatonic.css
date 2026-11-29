@@ -165,9 +165,9 @@ tbody tr:hover > * { background-color: var(--at-wash); }
 [role=tablist] button[aria-selected=true] { --pico-color: var(--pico-primary); --pico-border-color: var(--pico-primary); font-weight: 600; }
 [role=tablist] button:hover { --pico-color: var(--pico-color); --pico-background-color: var(--at-wash); }
 
-/* The list of trials. One row of controls, then a table whose rows are two lines tall: the signal
-   with its note, and its parameters cut to fit. Everything else about a trial is in a row below
-   it, which opens from the line of parameters. */
+/* The list of trials. One row of controls, then a table whose rows are one line tall: the signal
+   with its note, cut to fit, and the statistics. Everything else about a trial is in a row below
+   it, which opens from the arrow beside the signal. */
 .toolbar { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; margin: 0; }
 .toolbar label { display: flex; align-items: center; gap: .5rem; margin: 0; font-size: .85rem; color: var(--pico-muted-color); }
 .toolbar select { width: auto; margin: 0; padding: .3rem 2.25rem .3rem .65rem; font-size: .85rem; }
@@ -205,27 +205,25 @@ details .toolbar { margin-bottom: .75rem; }
 .board tr.trial:nth-last-child(2):not(:has(details[open])) > * { border-bottom: 0; }
 .board .unevaluated > * { color: var(--pico-muted-color); }
 
-/* A trial's name and note on one line, its parameters on the next. The column takes the width the
-   statistics leave and cuts both lines to it: the lines ask for no width of their own (a width of
-   zero that grows), so a long note cannot push a statistic out of view. */
+/* A trial's name and note on one line. The column takes the width the statistics leave and cuts
+   the line to it: the line asks for no width of its own (a width of zero that grows), so a long
+   note cannot push a statistic out of view. */
 .board tbody th, .board thead th:first-child { width: 100%; }
 .row-head { display: flex; align-items: baseline; gap: .6rem; min-width: 15rem; }
-.who { flex: 1 1 0; width: 0; min-width: 0; }
-.name, .who summary { display: flex; align-items: baseline; gap: .5rem; min-width: 0; white-space: nowrap; }
-.name > a, .name > span:first-child { flex: none; font-weight: 600; }
-.name .note, .parameters { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.name { display: flex; flex: 1 1 0; align-items: baseline; gap: .5rem; width: 0; min-width: 0; white-space: nowrap; }
+.name > .signal { flex: none; font-weight: 600; }
+.name .note { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .note { color: var(--pico-muted-color); font-size: .75rem; font-weight: 400; }
 .tag { flex: none; padding: 0 .35rem; border: 1px solid var(--pico-muted-border-color); border-radius: var(--pico-border-radius); color: var(--pico-muted-color); font-size: .7rem; font-weight: 400; }
 .rank { flex: none; min-width: 2rem; color: var(--pico-muted-color); font-size: .8rem; font-weight: 400; text-align: right; }
-.who details { margin: .1rem 0 0; border: 0; border-radius: 0; background: none; }
-.who summary { gap: .25rem; align-items: center; padding: 0; color: var(--pico-muted-color); font-size: .75rem; font-weight: 400; line-height: 1.5; }
-.who details[open] > summary { margin: 0; border: 0; }
-.who details[open] > summary:not([role]):not(:focus) { color: var(--pico-muted-color); }
-.who summary:hover, .who summary:hover .varied { color: var(--pico-primary); }
-.who summary::after { order: -1; flex: none; float: none; width: .8rem; height: .8rem; margin: 0; background-size: .8rem auto; }
-.who .varied { color: var(--pico-color); }
+/* The arrow that opens the row: Pico's marker of a details element, with no text beside it. It
+   comes first, before the rank, so that the arrows of every row line up. */
+.row-head details { flex: none; align-self: center; margin: 0; border: 0; border-radius: 0; background: none; }
+.row-head summary { display: flex; padding: 0; color: var(--pico-muted-color); line-height: 1; }
+.row-head details[open] > summary { margin: 0; border: 0; }
+.row-head summary::after { flex: none; float: none; width: .8rem; height: .8rem; margin: 0; background-size: .8rem auto; }
 
-/* The row of details is shown while the line of parameters above it is open. */
+/* The row of details is shown while the arrow in the row above it is open. */
 tr.more { display: none; }
 tr.trial:has(details[open]) + tr.more { display: table-row; }
 tr.trial:has(details[open]) > * { border-bottom-color: transparent; background-color: var(--at-wash); }
@@ -264,21 +262,8 @@ tr.more > td { padding: 0; background-color: var(--at-wash); white-space: normal
 .segmented a:hover { color: var(--pico-color); }
 .segmented a[aria-current=true] { background: var(--pico-card-background-color); box-shadow: 0 0 0 1px var(--pico-muted-border-color); color: var(--pico-color); font-weight: 600; }
 
-/* The rank IC of a trial on a shared axis: a dot for the mean and a bar for its 95% interval, as in
-   the tearsheet's interval chart. Python places every mark in percent, so no script is needed. */
 main > .key { margin: .25rem 0 .5rem; }
-.swatch.zero { --swatch: var(--at-zero); width: 1px; height: .9rem; }
-.ic-cell { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; }
-.ic { min-width: 3.5rem; color: var(--pico-color); }
-.forest { position: relative; flex: none; width: 9rem; height: 1.25rem; }
-.forest::before { content: ""; position: absolute; left: 50%; top: .1rem; bottom: .1rem; width: 1px; background: var(--at-zero); }
-.forest.empty::before { display: none; }
-.forest .whisker { position: absolute; top: 50%; height: 3px; min-width: 3px; margin-top: -1.5px; border-radius: 2px; background: var(--at-context); }
-.forest .dot { position: absolute; top: 50%; width: .6rem; height: .6rem; margin: -.3rem 0 0 -.3rem; border-radius: 50%; background: var(--at-c1); box-shadow: 0 0 0 2px var(--pico-card-background-color); }
-.forest .dot.open { background: var(--pico-card-background-color); box-shadow: inset 0 0 0 2px var(--at-c1); }
-.axis { display: grid; grid-template-columns: 1fr auto 1fr; width: 9rem; margin-left: auto; font-size: .7rem; font-weight: 400; }
-.axis > :first-child { text-align: left; }
-.axis > :last-child { text-align: right; }
+.ic { color: var(--pico-color); }
 
 /* Methods: reference text at a reading width. */
 

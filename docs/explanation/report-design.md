@@ -33,22 +33,23 @@ result tables retain the inference statistics.
 The list of trials is read like a leaderboard and borrows from public ones, such as
 [Arena's agent leaderboard](https://arena.ai/leaderboard/agent/code) and
 [BenchLM](https://benchlm.ai): a row of summary tiles above the table, a rank in the first column,
-the horizon as a segmented control, and one graphic in each row that carries the headline number.
-Here the graphic is the rank IC with its 95% interval on a single axis, the same for every row. A
-large but imprecise estimate then looks different from a small, precise one, and an interval that
-crosses zero is seen before any number is read.
+and the horizon as a segmented control. The view of each analysis adds each estimate's 95% interval
+in the column beside it, so that a large but imprecise estimate does not read like a small, precise
+one. The interval is text rather than a dot and bar, which keeps a row to one line.
 
 A study grows to a hundred trials and more, and the list is built to stay readable at that size.
 Finding a row and comparing rows are the two tasks a table serves first ([Nielsen Norman Group,
 data tables](https://www.nngroup.com/articles/data-tables/)), and both need many rows on a screen
-and headings that stay in view. So a row is two lines whatever the trial holds, the table opens on
-nine columns that fit a laptop without scrolling sideways, and the headings stay under the bar
-while the rows scroll. What a row leaves out is one click away and never lost: the other columns
-of each analysis in its view, and everything else about a trial in the row that opens beneath it.
-This is [progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/): show
-what most decisions need, and defer the rest. The costs are a click for the raw p-value or the
-t-statistic, and a line of parameters that is cut. The line therefore begins with the parameters
-that differ between the trials of the signal, which are the ones a comparison needs.
+and headings that stay in view. So a row is one line whatever the trial holds, the table opens on
+the columns that fit a laptop without scrolling sideways, and the headings stay under the bar
+while the rows scroll. What a row leaves out is one click away and never lost: the interval and
+the other columns of each analysis in its view, and everything else about a trial, its data
+among it, in the row that opens beneath it. The data are not also offered as columns, since a
+column that repeats the details is one more thing to scroll past. This is
+[progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/): show what most
+decisions need, and defer the rest. The costs are a click for the interval, the raw p-value or the
+t-statistic, and a click for the parameters. Trials of one signal therefore look alike until a row
+is opened, where the parameters that differ between them, the ones a comparison needs, are bold.
 
 The overview keeps the trial count and each `p × trials` beside its estimate, so the default view
 cannot be read without the number of alternatives tried. A trial that was not evaluated at the

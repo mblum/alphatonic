@@ -8,17 +8,23 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
+- The list of trials gives each IC's 95% interval as text in a column of its own beside the
+  estimate, for example `[0.011, 0.052]`, in the cross-sectional, time-series and cosine views,
+  instead of a dot-and-bar chart; an undefined interval is a dash.
 - The list of trials that `alphatonic serve` shows stays readable with a hundred trials and more.
-  A row takes two lines: the signal with its note, and its parameters, cut to the column and
-  starting with those that differ between the signal's trials. Clicking the line of parameters
-  opens the row with every parameter, the note, the data and the links to the tearsheet and the
-  record, which replaces the `Files` column. The headings stay in view while the rows scroll, as
-  long as the table fits the window.
+  A row takes one line: the signal with its note, cut to the column. The arrow beside the signal
+  opens the row with every parameter (those that differ between the signal's trials in bold), the
+  note, the data and the links to the tearsheet and the record, which replaces the `Files` column.
+  The headings stay in view while the rows scroll, as long as the table fits the window.
 - The list opens on an overview instead of every column: each analysis's estimate with its
-  `p × trials`, and the family's trial count, with one interval chart per row. Buttons switch to
-  the cross-sectional, time-series, cosine or data columns, or to all of them, and replace the
-  checkboxes. A link without `show` now gives the overview; `?show=cs,ts,cosine,data,testing` gives
-  every column, as before.
+  `p × trials`, and the family's trial count. Buttons switch to the cross-sectional, time-series or
+  cosine columns, or to all of them, and replace the checkboxes. A link without `show` now gives the
+  overview, and `?show=cs,ts,cosine,testing` every column.
+
+### Removed
+
+- The data columns of the list of trials (window, bar length, assets, `context` and creation time)
+  and the `data` value of `show`, which is now ignored. A row's details give the same data.
 - Trials that were not evaluated at the chosen horizon are counted above the list and left out,
   instead of each taking a row of dashes; `?rows=all` lists them. With more than six horizons the
   horizon is chosen from a menu that gives the number of trials at each.

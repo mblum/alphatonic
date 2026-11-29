@@ -100,7 +100,7 @@ class Board(HTMLParser):
             self.scripts.append(values)
 
     def handle_data(self, data):
-        if self.column and self.lasttag == "a" and data.strip():
+        if self.column and self.lasttag in ("a", "span") and data.strip():
             self.headings.append(data.strip())
             self.column = False
 
@@ -123,11 +123,18 @@ def test_board_overview_views_horizon_search_and_escaping(panel, config, tmp_pat
     assert parsed.headings == ["Signal", *overview, "Trials"] and parsed.trials == 2
     assert all("src" not in script for script in parsed.scripts)
     assert "neighbour &lt;b&gt;" in page and "neighbour <b>" not in page
-    assert '<span class="varied">length=20</span>' in page and ">scale=atr<" not in page
+    # A row is one line: the parameters are only in its details, with those that vary in bold.
+    assert 'class="varied" title="Differs between the trials of trend"><dt>length</dt>' in page
+    assert "<div><dt>scale</dt><dd>atr</dd></div>" in page and 'class="parameters"' not in page
 
-    assert Board(render_board(study, show="data")).headings[:2] == ["Signal", "Window"]
+    # The data are in a row's details, so no view shows them as columns, and `data` is no group.
+    assert Board(render_board(study, show="data")).headings == ["Signal"]
     assert Board(render_board(study, show="")).headings == ["Signal"]
-    assert len(Board(render_board(study, show="cs,ts,cosine,data,testing")).headings) == 20
+    everything = Board(render_board(study, show="cs,ts,cosine,testing"))
+    assert len(everything.headings) == 19 and "Window" not in everything.headings
+    assert ">Data</a>" not in page and "show=cosine%2Ccs%2Ctesting%2Cts" in page
+    # A data column the list is sorted by is still shown, so the order is never unexplained.
+    assert "Assets ▲" in Board(render_board(study, sort="assets", order="asc")).headings
     # A column the list is sorted by joins the overview, so the order is never unexplained.
     assert Board(render_board(study, sort="cs_p")).headings[:4] == ["Signal", "Rank IC", "z", "p ▲"]
 
@@ -158,3 +165,23 @@ def test_board_filters_by_bar_length_and_offers_it_only_when_lengths_differ(
     assert "1 trial with 1h bars" in hourly and "bar=1h" in hourly
     unknown = render_board(study, bar="7min")
     assert Board(unknown).trials == 0 and "No trial with 7min bars" in unknown
+
+
+def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
+    panel, config, tmp_path
+):
+    study = Study(tmp_path)
+    study.evaluate(*panel, config, signal="momentum")
+    trial = study.to_dict()["trials"][0]
+    assert "95% interval" not in render_board(study)
+    page = render_board(study, show="cs,ts,cosine,testing")
+    row = page[page.index('<tr class="trial') : page.index('class="more"')]
+    cells = [cell.split(">", 1)[1].split("</td>")[0] for cell in row.split("<td")[1:]]
+    # The expected text comes from the stored record, not from the board's own formatting code.
+    cs = f"[{trial['cs_ci_lower']:.3f}, {trial['cs_ci_upper']:.3f}]"
+    assert cells[1] == cs and cells[0].endswith(f"{trial['cs_ic']:.4f}</span>")
+    # The fixture turns the bootstrap off, so the time-series intervals are undefined, not zero.
+    assert trial["ts_ci_lower"] is None and cells[6] == cells[11] == "–"
+    assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
+    assert 'title="Newey–West 95% interval of the rank IC"' in page
+    assert "Signal" in render_board(study, sort="cs_ci")

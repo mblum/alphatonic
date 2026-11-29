@@ -52,7 +52,7 @@ The page takes these query parameters, and its own links keep them:
 | `signal` | List only the trials of this signal. |
 | `bar` | List only the trials whose bars have this length, as the page names it: `1h`, `1d`, `business day`. |
 | `q` | List only the trials whose signal, parameters, note, context or identifier contain every word. |
-| `show` | Column groups to show (`cs`, `ts`, `cosine`, `data`, `testing`), separated by commas, for example `/?show=ts`; default: the overview. |
+| `show` | Column groups to show (`cs`, `ts`, `cosine`, `testing`), separated by commas, for example `/?show=ts`; default: the overview. |
 | `rows` | `all` also lists the trials that were not evaluated at the horizon; default: they are counted and left out. |
 
 For a complete workflow, see [keep every trial in a study](../how-to/run-a-study.md).

@@ -112,10 +112,7 @@
           {% for column in columns %}
           <th scope="col" class="{{ 'number' if column.numeric else '' }}"{% if column.name %} title="{{ column.name }}"{% endif %}
               aria-sort="{{ ('descending' if data.descending else 'ascending') if column.key == data.sort else 'none' }}">
-            <a href="{{ link(sort=column.key, order=column.order) }}">{{ column.heading }}{% if column.key == data.sort %} {{ '▼' if data.descending else '▲' }}{% endif %}</a>
-            {%- if column.key in drawn %}
-            <span class="axis" aria-hidden="true"><span>−{{ extents[column.key] }}</span><span>0</span><span>{{ extents[column.key] }}</span></span>
-            {%- endif %}
+            {% if column.sortable %}<a href="{{ link(sort=column.key, order=column.order) }}">{{ column.heading }}{% if column.key == data.sort %} {{ '▼' if data.descending else '▲' }}{% endif %}</a>{% else %}<span>{{ column.heading }}</span>{% endif %}
           </th>
           {% endfor %}
         </tr>
@@ -127,36 +124,18 @@
           {% if key == 'signal' %}
           <th scope="row">
             <div class="row-head">
+              <details><summary title="Show the parameters and the data of this trial"><span class="sr-only">Details of {{ trial.signal }}</span></summary></details>
               {% if ranked_by %}<span class="rank" title="{{ ranked_by }}">{{ '#' ~ trial.rank if trial.rank is not none else '–' }}</span>{% endif %}
-              <div class="who">
-                <div class="name">
-                  {%- if trial.files.tearsheet %}<a href="{{ trial.files.tearsheet }}"{% if trial.summary %} title="{{ trial.summary }}"{% endif %}>{{ trial.signal }}</a>{% else %}<span{% if trial.summary %} title="{{ trial.summary }}"{% endif %}>{{ trial.signal }}</span>{% endif %}
-                  {%- if mixed_bars %} <span class="tag" title="Length of a bar">{{ trial.bar }}</span>{% endif %}
-                  {%- if trial.sample == 'holdout' and 'sample' not in keys %} {{ holdout(trial) }}{% endif %}
-                  {%- if trial.note %} <span class="note" title="{{ trial.note }}">{{ trial.note }}</span>{% endif -%}
-                </div>
-                <details>
-                  <summary title="Show the parameters and the data of this trial">
-                    <span class="sr-only">Details of {{ trial.signal }}: </span>
-                    <span class="parameters">
-                      {%- for name, value in trial.varied.items() %}<span class="varied">{{ name }}={{ value }}</span>{{ ' · ' if not loop.last or trial.fixed }}{% endfor -%}
-                      {%- for name, value in trial.fixed.items() %}{{ name }}={{ value }}{{ ' · ' if not loop.last }}{% endfor -%}
-                      {%- if not trial.parameters %}no parameters{% endif -%}
-                    </span>
-                  </summary>
-                </details>
+              <div class="name">
+                {%- if trial.files.tearsheet %}<a class="signal" href="{{ trial.files.tearsheet }}"{% if trial.summary %} title="{{ trial.summary }}"{% endif %}>{{ trial.signal }}</a>{% else %}<span class="signal"{% if trial.summary %} title="{{ trial.summary }}"{% endif %}>{{ trial.signal }}</span>{% endif %}
+                {%- if mixed_bars %} <span class="tag" title="Length of a bar">{{ trial.bar }}</span>{% endif %}
+                {%- if trial.sample == 'holdout' and 'sample' not in keys %} {{ holdout(trial) }}{% endif %}
+                {%- if trial.note %} <span class="note" title="{{ trial.note }}">{{ trial.note }}</span>{% endif -%}
               </div>
             </div>
           </th>
-          {% elif key in drawn %}
-          {% set plot = trial.plots[key] %}
-          <td class="number"><div class="ic-cell"><span class="ic">{{ number(trial[key], 4) }}</span>
-            {%- if plot %}<span class="forest" role="img" aria-label="{{ plot.text }}" title="{{ plot.text }}">
-              {%- if plot.low is not none %}<span class="whisker" style="left: {{ plot.low }}%; width: {{ (plot.high - plot.low) | round(2) }}%"></span>{% endif -%}
-              <span class="dot{{ '' if plot.low is not none else ' open' }}" style="left: {{ plot.at }}%"></span></span>
-            {%- else %}<span class="forest empty" aria-hidden="true"></span>{% endif -%}
-          </div></td>
-          {% elif key in plotted %}<td class="number"><span class="ic">{{ number(trial[key], 4) }}</span></td>
+          {% elif key in ('cs_ic', 'ts_ic', 'ts_cosine') %}<td class="number"><span class="ic">{{ number(trial[key], 4) }}</span></td>
+          {% elif key in trial.intervals %}<td class="number subtle">{{ trial.intervals[key] }}</td>
           {% elif key in ('ts_t', 'ts_cosine_t') %}<td class="number subtle">{{ number(trial[key], 2) }}</td>
           {% elif key in ('ts_p', 'ts_cosine_p') %}<td class="number subtle">{{ p_value(trial[key]) }}</td>
           {% elif key in ('adjusted_p', 'ts_adjusted_p', 'ts_cosine_adjusted_p') %}{% if trial[key] is not none and trial[key] <= significant %}<td class="number"><strong>{{ p_value(trial[key]) }}</strong></td>{% else %}<td class="number subtle">{{ p_value(trial[key]) }}</td>{% endif %}
@@ -212,13 +191,8 @@
       </tbody>
     </table>
   </div>
-  {% if drawn or ranked_by %}
-  <p class="key">
-    {%- if drawn %}<span class="swatch dot" style="--swatch: var(--at-c1)"></span>mean IC
-    <span class="swatch line" style="--swatch: var(--at-context); --thickness: 3px"></span>95% interval (Newey–West for the cross-section, block bootstrap for the time series)
-    <span class="swatch zero"></span>zero, on one axis for every row in each column{% endif %}
-    {%- if ranked_by %}{{ ' · ' if drawn }}# ranks by {{ ranked_by }}{% endif %}
-  </p>
+  {% if ranked_by %}
+  <p class="key"># ranks by {{ ranked_by }}</p>
   {% endif %}
   {% elif unevaluated %}
   <p class="unavailable">No trial{% if asked_signal %} of {{ asked_signal }}{% endif %}{% if asked_bar %} with {{ length(asked_bar) }}{% endif %}{% if search %} matching “{{ search }}”{% endif %} was evaluated at a horizon of {{ bars(data.horizon) }}. Choose another horizon, or <a href="{{ link(rows='all') }}">list the {{ unevaluated }} evaluated at other horizons</a>.</p>
@@ -227,7 +201,7 @@
   {% else %}
   <p class="unavailable">No trials yet. Evaluations run through <code>Study.evaluate</code> appear here.</p>
   {% endif %}
-  <p class="muted">A dash marks a statistic that is undefined at this horizon, never zero. Open a row's line of parameters for all of them, the data and the record. The columns are defined in the <a href="https://mblum.github.io/alphatonic/how-to/run-a-study/">study guide</a> and the <a href="https://mblum.github.io/alphatonic/reference/results/">results reference</a>. The same list is available as JSON at <a href="study.json">study.json</a>.</p>
+  <p class="muted">A dash marks a statistic that is undefined at this horizon, never zero. Open a row with the arrow beside its signal for its parameters, its data and its record. The columns are defined in the <a href="https://mblum.github.io/alphatonic/how-to/run-a-study/">study guide</a> and the <a href="https://mblum.github.io/alphatonic/reference/results/">results reference</a>. The same list is available as JSON at <a href="study.json">study.json</a>.</p>
 </main>
 <script>
   /* A table that fits its region needs no sideways scrolling, so the region stops clipping it and
