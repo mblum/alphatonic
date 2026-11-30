@@ -77,7 +77,10 @@ monthly view stays `short_window`, as intended.
 
 The time-series target is vol-scaled by default, and its volatility estimate needs `vol_min_bars`
 (20) one-bar returns. With daily bars that is about a month: supply prices from before `start` so
-the first month keeps its pairs.
+the first month keeps its pairs. The estimate also pauses after a gap or a run of unchanged
+prices. With hourly bars where prices are often unchanged, or assets trade on only some rows of
+the grid, a longer `vol_span` such as 240 keeps more targets; see
+[when there is no estimate](../explanation/targets-and-scaling.md#when-there-is-no-estimate).
 
 ## Choose the target
 

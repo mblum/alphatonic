@@ -56,6 +56,14 @@ read only to estimate volatility), lower `vol_min_bars`, or set `time_series={"t
 A `vol_scaled` cross-sectional target loses the same bars, which shows as `insufficient_assets` at
 the start.
 
+The same statuses can appear later in the sample. The volatility estimate is missing for about
+`vol_min_bars` bars after a long gap in an asset's prices, and while its price has been unchanged
+for long (more than about 21 bars, or about half of the recent bars, under the defaults). An asset
+priced on fewer than about half of the rows has no estimate at all. `result.volatility` shows
+where the estimate is missing. Raise `vol_span`, lower `vol_min_bars`, or use the `return` target;
+[when there is no estimate](../explanation/targets-and-scaling.md#when-there-is-no-estimate)
+explains the rule.
+
 ## Missing ratios and intervals
 
 - **ICIR** is undefined for a constant IC series. HAC inference also needs more observations

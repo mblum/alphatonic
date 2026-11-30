@@ -53,7 +53,8 @@ that jumps from `1e-300` to `1e300`) are missing.
 
 Each analysis correlates scores with a target derived from the forward-return label. The
 [target definitions](targets-and-scaling.md#volatility-scaled-targets) explain raw and
-volatility-scaled returns, their defaults and the volatility warmup that can make targets missing.
+volatility-scaled returns, their defaults and when a missing volatility estimate makes a target
+missing: at the start, across gaps and while prices are unchanged.
 
 ## Cross-sectional evaluation
 

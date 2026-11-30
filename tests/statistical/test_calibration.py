@@ -4,6 +4,9 @@ Three gating regimes use a Bonferroni-adjusted 99% binomial interval around .05.
 The IID cosine contribution experiment has exact t inference under Gaussianity.
 The AR(1) HAC experiment allows at most .03 excess rejection at n=512.
 Unavailability is checked separately and is required to be zero in these regimes.
+
+The volatility experiment is not a test of size: it bounds how often the divisor of a
+vol-scaled target is far too small, and how many targets the estimate's requirement costs.
 """
 
 import numpy as np
@@ -11,6 +14,7 @@ import pandas as pd
 import pytest
 from scipy.stats import binom
 
+from alphatonic.returns import bar_volatility
 from alphatonic.stats import ewc_long_run_variance, summarize_ic, t_p_value
 
 
@@ -119,3 +123,49 @@ def test_paired_block_bootstrap_null_coverage_predeclared(record_property):
         "rejected": rejected,
         "denominator": repetitions,
     }
+
+
+@pytest.mark.statistical
+@pytest.mark.parametrize(
+    ("tail_df", "longest_outage", "longest_hold", "max_unavailable"),
+    [(5, 5, 20, 0.02), (3, 48, 240, 0.12)],
+    ids=["daily-like", "hourly-like"],
+)
+def test_volatility_divisor_rarely_collapses_under_outages_and_unchanged_prices(
+    tail_df, longest_outage, longest_hold, max_unavailable, record_property
+):
+    # Mechanism: 500 independent series of 2000 one-bar returns, Student t with `tail_df`
+    # degrees of freedom scaled to a standard deviation of 1%. Each bar starts an outage
+    # (missing prices) with probability 0.5% and a run of unchanged prices with probability
+    # 0.2%; their lengths are uniform up to `longest_outage` and `longest_hold` bars. The
+    # hourly-like regime has heavier tails and outages and holds of up to two and ten days.
+    # Estimand: the 1% standard deviation of a bar that trades. Method: the default span of 60
+    # and 20 minimum bars. Measure: over bars that have a one-bar label which is not itself an
+    # unchanged price, the share of estimates below a third of the truth (a target inflated
+    # more than threefold) and the share without an estimate.
+    # Predeclared: at most 0.1% below a third, and at most `max_unavailable` unavailable. Bars
+    # of one series are dependent, so the bounds leave a wide margin instead of being binomial.
+    # An estimate that only waits for 20 returns ever seen, and carries forward without limit,
+    # puts about 1% of the hourly-like estimates below a third.
+    bars, series = 2000, 500
+    rng = np.random.default_rng(np.random.SeedSequence([58211, tail_df]))
+    returns = rng.standard_t(tail_df, (bars, series)) * np.sqrt((tail_df - 2) / tail_df) * 0.01
+
+    def runs(rate, longest):
+        mask = np.zeros((bars, series), dtype=bool)
+        for row, column in np.argwhere(rng.random((bars, series)) < rate):
+            mask[row : row + rng.integers(1, longest + 1), column] = True
+        return mask
+
+    held, missing = runs(0.002, longest_hold), runs(0.005, longest_outage)
+    returns[held] = 0
+    prices = np.where(missing, np.nan, 100 * np.cumprod(1 + returns, axis=0))
+    labelled = np.isfinite(prices[:-1]) & np.isfinite(prices[1:]) & ~held[1:]
+    ratio = (bar_volatility(pd.DataFrame(prices)).to_numpy()[:-1] / 0.01)[labelled]
+    unavailable = float(np.isnan(ratio).mean())
+    collapsed = float(np.mean(ratio[np.isfinite(ratio)] < 1 / 3))
+    record_property("labelled_bars", int(labelled.sum()))
+    record_property("unavailable_fraction", unavailable)
+    record_property("below_one_third_fraction", collapsed)
+    assert unavailable <= max_unavailable, {"unavailable": unavailable}
+    assert collapsed <= 0.001, {"below_one_third": collapsed}
