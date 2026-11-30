@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Changed
 
 - The volatility estimate behind `vol_scaled` targets (the default time-series target) is now
