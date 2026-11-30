@@ -107,6 +107,7 @@ use prices before the evaluation window. It never uses future prices. A missing 
 produces a missing target; [the next section](#when-there-is-no-estimate) says when the estimate is
 missing. `Evaluation.volatility` holds the estimate on the evaluation grid. Scaling can reduce the
 influence of volatile periods, but does not eliminate outliers or errors in the volatility estimate.
+[Extreme returns](#extreme-returns) enter the estimate limited.
 
 The square-root adjustment makes horizons more comparable when variance grows roughly in proportion
 to the horizon. It does not guarantee unit variance. Volatility clustering, serial correlation and
@@ -127,6 +128,32 @@ Time-series IC uses this target by default so large raw returns in volatile peri
 influence. The cross-sectional default uses raw returns: it asks whether scores rank the returns
 themselves. Choose the target that matches what your score predicts. Neither choice is universally
 better.
+
+### Extreme returns
+
+A single extreme return, such as a jump on news, a bad tick or an unadjusted split, would
+dominate the estimate: a move of 30 standard deviations multiplies it by more than five, and it
+is still twice too high 60 bars later. Every target in that stretch would be divided by a
+volatility the asset does not have.
+
+Each return therefore enters the estimate limited to five times the estimate of the bar before,
+which is computed from the returns as they are. The limit is known before the return happens, so
+it uses no future information. A return of 30 standard deviations then raises the estimate by
+about a third, and 60 bars later about 6% of that is left. Because the limit follows the unlimited
+estimate, it rises as fast as volatility does when a calmer period ends, and cannot hold the
+estimate down.
+
+The limit has a cost. Returns with heavy tails exceed five standard deviations now and then
+without being errors, and limiting them lowers the estimate slightly. In the calibration
+experiment of `tests/statistical/test_calibration.py` the median estimate is 0.96 of the true
+volatility for Student t returns with 5 degrees of freedom and 0.87 with 3 degrees, against 0.97
+and 0.89 without the limit. With one return in a thousand replaced by a move of 30 standard
+deviations, 0.3% to 0.4% of the estimates exceed twice the truth, against about 7% without the
+limit. Normal returns are never limited in practice.
+
+Only the estimate is limited. The forward return in the numerator is not, so the target of the
+extreme bar itself stays extreme; Spearman is the measure that is robust to it. The limit is not
+an option of `evaluate`; `bar_volatility(prices, clip=None)` gives the estimate without it.
 
 ### When there is no estimate
 

@@ -44,6 +44,56 @@ def test_volatility_direct_exponential_weights_and_ex_ante():
     assert bar_volatility(prices * 0 + 100, 3, 2).isna().all().all()
 
 
+def _weighted_std(values, decay):
+    weights = decay ** np.arange(len(values) - 1, -1, -1)
+    values = np.array(values)
+    mean = np.dot(weights, values) / weights.sum()
+    variance = np.dot(weights, (values - mean) ** 2) / (
+        weights.sum() - np.dot(weights, weights) / weights.sum()
+    )
+    return np.sqrt(variance)
+
+
+def test_volatility_limits_a_return_to_a_multiple_of_the_estimate_before_it():
+    # Span 3: a return k rows back weighs 0.5 ** k. Returns of 0.1 and -0.1 give an estimate of
+    # 0.1 * sqrt(2) at row 2, so with clip=2 the 50% return of row 3 counts as 0.2 * sqrt(2).
+    prices = pd.DataFrame([100.0, 110.0, 99.0, 148.5, 163.35])
+    limit = 0.2 * np.sqrt(2)
+    clipped = bar_volatility(prices, span=3, min_bars=2, clip=2)[0]
+    assert clipped[2] == pytest.approx(0.1 * np.sqrt(2))
+    assert clipped[3] == pytest.approx(_weighted_std([0.1, -0.1, limit], 0.5))
+    # Row 4's return of 0.1 is inside its own limit, and the earlier return stays limited.
+    assert clipped[4] == pytest.approx(_weighted_std([0.1, -0.1, limit, 0.1], 0.5))
+    unclipped = bar_volatility(prices, span=3, min_bars=2, clip=None)[0]
+    assert unclipped[3] == pytest.approx(_weighted_std([0.1, -0.1, 0.5], 0.5))
+    assert clipped[3] < unclipped[3]
+    values = prices[0].to_numpy()
+    assert clipped.to_numpy() == pytest.approx(volatility(values, 3, 2, 2), rel=1e-12, nan_ok=True)
+
+
+def test_volatility_does_not_limit_a_return_without_an_estimate_before_it():
+    # The 50% return comes second: no estimate exists at row 1, so it enters as it is.
+    prices = pd.DataFrame([100.0, 110.0, 165.0, 181.5])
+    vol = bar_volatility(prices, span=3, min_bars=2, clip=2)[0]
+    assert vol[2] == pytest.approx(_weighted_std([0.1, 0.5], 0.5))
+    assert vol[3] == pytest.approx(_weighted_std([0.1, 0.5, 0.1], 0.5))
+
+
+def test_volatility_limit_follows_the_oracle_with_heavy_tails_gaps_and_unchanged_prices():
+    rng = np.random.default_rng(8)
+    returns = 0.01 * rng.standard_t(2, 300)
+    returns[200:230] = 0
+    returns[60] = 0.4  # far beyond five times any estimate before it
+    prices = 100 * np.cumprod(1 + returns)
+    prices[100:140] = np.nan
+    vol = bar_volatility(pd.DataFrame(prices))[0].to_numpy()
+    unclipped = bar_volatility(pd.DataFrame(prices), clip=None)[0].to_numpy()
+    assert np.array_equal(np.isnan(vol), np.isnan(unclipped))
+    assert np.nanmax(unclipped / vol) > 1.5  # the limit matters in this sample
+    assert vol == pytest.approx(volatility(prices, 60, 20), rel=1e-9, nan_ok=True)
+    assert unclipped == pytest.approx(volatility(prices, 60, 20, None), rel=1e-9, nan_ok=True)
+
+
 def test_scaling_missing_zero_and_overflow():
     labels = pd.DataFrame([2.0, 3.0, np.nan, 1e308])
     vol = pd.DataFrame([0.5, 0.0, 1.0, 1e-300])

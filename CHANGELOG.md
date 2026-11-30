@@ -17,7 +17,12 @@ All notable changes are listed here. The format follows
   without limit. Results change only for assets with gaps or unchanged prices. An asset priced on
   fewer than about half of the rows, or unchanged in more than about half of its bars, now needs a
   longer `vol_span` or a lower `vol_min_bars` to have vol-scaled targets.
-
+- An extreme one-bar return no longer inflates the volatility estimate of `vol_scaled` targets for
+  a hundred bars and more. Each return enters the estimate limited to five times the estimate of
+  the bar before, so a jump or a bad tick of 30 standard deviations raises it by about a third
+  instead of fivefold, and the targets after it are no longer shrunk. Vol-scaled results change
+  slightly for any asset with a return beyond five standard deviations; with heavy-tailed returns
+  the estimate is a few per cent lower on average.
 - The list of trials gives each IC's 95% interval as text in a column of its own beside the
   estimate, for example `[0.011, 0.052]`, in the cross-sectional, time-series and cosine views,
   instead of a dot-and-bar chart; an undefined interval is a dash.
@@ -58,6 +63,8 @@ All notable changes are listed here. The format follows
   hourly bars and a month of daily ones.
 - A trial's row says its bar length when the trials listed have different ones, and marks a
   holdout trial with a badge beside its name.
+- `bar_volatility` takes `clip`, the limit of a return in multiples of the estimate before it;
+  `clip=None` uses every return as it is.
 
 ## [0.3.1] - 2026-11-02
 
