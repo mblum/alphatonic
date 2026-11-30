@@ -38,6 +38,34 @@ def returns(prices, horizon, delay=0):
     return result
 
 
+def volatility(prices, span, min_bars):
+    """One asset's exponentially weighted standard deviation of one-bar returns, row by row.
+
+    A return `k` rows back has weight `decay ** k`. The estimate is missing unless the returns
+    that moved weigh at least as much as `min_bars` consecutive latest bars would.
+    """
+    decay = 1 - 2 / (span + 1)
+    needed = fsum(decay**k for k in range(min_bars))
+    result = []
+    for t in range(len(prices)):
+        pairs = [
+            (decay ** (t - i), prices[i] / prices[i - 1] - 1)
+            for i in range(1, t + 1)
+            if np.isfinite(prices[i]) and np.isfinite(prices[i - 1])
+        ]
+        moved = fsum(w for w, r in pairs if r != 0)
+        if len(pairs) < max(min_bars, 2) or moved < needed - 1e-12:
+            result.append(np.nan)
+            continue
+        total = fsum(w for w, _ in pairs)
+        mean = fsum(w * r for w, r in pairs) / total
+        variance = fsum(w * (r - mean) ** 2 for w, r in pairs) / (
+            total - fsum(w * w for w, _ in pairs) / total
+        )
+        result.append(sqrt(variance) if variance > 0 else np.nan)
+    return result
+
+
 def hac(values, lags):
     valid = [v for v in values if np.isfinite(v)]
     n = len(valid)

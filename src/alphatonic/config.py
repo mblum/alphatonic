@@ -232,7 +232,10 @@ class EvaluationConfig(BaseModel):
     """Span, in bars, of the exponentially weighted volatility behind `vol_scaled` targets."""
 
     vol_min_bars: int = Field(default=20, ge=2)
-    """One-bar returns the volatility estimate needs before it is used."""
+    """Recent bars the volatility estimate needs. It is used only while the one-bar returns that
+    moved (finite and not zero) carry at least the exponential weight of this many consecutive
+    latest bars: the first `vol_min_bars` returns when there are no gaps or unchanged prices,
+    and as many new ones after a long gap. A longer `vol_span` relaxes the requirement."""
 
     start: datetime | None = None
     """First evaluation timestamp (inclusive, UTC). Default: the first timestamp with a score."""

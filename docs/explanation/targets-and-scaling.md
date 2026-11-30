@@ -101,12 +101,12 @@ exponentially weighted standard deviation. This motivates expressing a target in
 it does not transfer their strategy results to an IC evaluation. Alphatonic's span is in bars,
 so 60 hourly bars and 60 daily bars encode different histories.
 
-The volatility estimate is the exponentially weighted standard deviation of one-bar returns. By
-default `vol_span` is 60 bars and `vol_min_bars` requires at least 20 returns. It includes the return
-ending at the score's timestamp and can use prices before the evaluation window. It never uses future prices. A
-missing or zero estimate produces a missing target. `Evaluation.volatility` holds the estimate
-on the evaluation grid. Scaling can reduce the influence of volatile periods, but does not
-eliminate outliers or errors in the volatility estimate.
+The volatility estimate is the exponentially weighted standard deviation of one-bar returns, with
+a `vol_span` of 60 bars by default. It includes the return ending at the score's timestamp and can
+use prices before the evaluation window. It never uses future prices. A missing or zero estimate
+produces a missing target; [the next section](#when-there-is-no-estimate) says when the estimate is
+missing. `Evaluation.volatility` holds the estimate on the evaluation grid. Scaling can reduce the
+influence of volatile periods, but does not eliminate outliers or errors in the volatility estimate.
 
 The square-root adjustment makes horizons more comparable when variance grows roughly in proportion
 to the horizon. It does not guarantee unit variance. Volatility clustering, serial correlation and
@@ -128,9 +128,62 @@ influence. The cross-sectional default uses raw returns: it asks whether scores 
 themselves. Choose the target that matches what your score predicts. Neither choice is universally
 better.
 
-Supply earlier prices if you want volatility estimates ready at `start`. Otherwise, the first 20
-bars have no scaled target under the defaults. Across gaps, the estimate can carry forward, but a
-return label still needs an unbroken price path.
+### When there is no estimate
+
+A divisor that is far too small does more harm than a missing target: one inflated target can
+decide a Pearson or cosine IC. The weights of the estimate fall with every row, priced or not: a
+return `k` rows back has weight `(1 - 2 / (vol_span + 1)) ** k`. Two situations would therefore
+produce such a divisor:
+
+- After a long gap, the first new returns hold nearly all the weight, and the standard deviation
+  of two or three returns can be close to zero.
+- While a price stays unchanged, every zero return pulls the estimate towards zero. An unchanged
+  price (a halt, a stale quote, a forward-filled value) says nothing about the size of the next
+  move.
+
+The estimate is used only while the returns that moved, those that are finite and not exactly
+zero, carry at least the weight of `vol_min_bars` consecutive latest bars. With the defaults (20
+and 60) that is 48% of the weight of a complete history. It follows that:
+
+- Without gaps or unchanged prices, the estimate starts after the first `vol_min_bars` returns.
+  Supply earlier prices if you want estimates ready at `start`; otherwise the first 20 bars have
+  no scaled target under the defaults.
+- Across a gap or a run of unchanged prices, the last estimate carries forward for at most 21 bars
+  under the defaults, and for fewer if it had just started. A return label still needs an unbroken
+  price path, so within a gap this matters only for the first bar after it.
+- After a longer gap or run, the estimate returns once enough new returns have moved: 20 of them
+  after a long one, fewer after a short one, because the older returns still count for something.
+- Zero returns stay in the standard deviation, because an asset that often does not move is less
+  volatile. The rule limits their share, so they can lower the estimate to about 0.7 of the
+  volatility of the bars that moved (the square root of 48%), and no further.
+- Under the defaults there is no estimate for an asset whose price is unchanged in more than
+  about half of its recent bars, or that has returns on fewer than about half of the recent rows.
+
+The rule trades targets for reliable ones. The calibration experiment in
+`tests/statistical/test_calibration.py` simulates heavy-tailed returns with outages and runs of
+unchanged prices. In its hourly-like case (outages of up to 48 bars, unchanged prices for up to
+240) about 8% of the labelled bars have no estimate, and fewer than 0.1% of the estimates are below
+a third of the true volatility; an estimate that only waits for 20 returns puts about 1% there.
+
+### Bar size
+
+`vol_span` and `vol_min_bars` count bars, so the same values cover different stretches of time.
+Sixty daily bars are about three months. Sixty hourly bars are two and a half days of a 24/7
+market, or about nine sessions of seven bars. Shorter bars change three things:
+
+- Their returns have heavier tails, so the same span gives a noisier estimate.
+- Volatility follows the time of day, and one estimate per asset does not model that. A scaled
+  one-bar target varies more in the active hours, and on a session grid the bar that holds the
+  overnight move varies most. A horizon of a whole day averages this out. A span of two or three
+  days also makes the estimate itself rise and fall with the hour.
+- Unchanged prices, and assets that trade on only some rows of a shared grid, are more common, so
+  more estimates are missing. The rule compares weights, so a longer span relaxes it: with
+  `vol_span=240` and the default `vol_min_bars`, the returns that moved need 15% of the weight of
+  a complete history instead of 48%.
+
+A longer span reacts more slowly when volatility changes, which is the price of each of these
+remedies. The defaults are a reasonable start for daily and hourly bars alike. Consider a span of
+several days of bars for hourly data when prices are often unchanged or assets trade part-time.
 
 ## Signal scaling
 

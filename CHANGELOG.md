@@ -8,6 +8,16 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
+- The volatility estimate behind `vol_scaled` targets (the default time-series target) is now
+  missing when recent prices do not support it, so those targets are missing instead of inflated.
+  It used to need 20 one-bar returns at any time in the past. Now the returns that moved must carry
+  the weight of the latest `vol_min_bars` bars: the estimate pauses about 21 bars into a gap or a
+  run of unchanged prices, and comes back after up to 20 new returns. Before, the first bars after
+  a long gap could be divided by a volatility near zero, and a stale price made the divisor shrink
+  without limit. Results change only for assets with gaps or unchanged prices. An asset priced on
+  fewer than about half of the rows, or unchanged in more than about half of its bars, now needs a
+  longer `vol_span` or a lower `vol_min_bars` to have vol-scaled targets.
+
 - The list of trials gives each IC's 95% interval as text in a column of its own beside the
   estimate, for example `[0.011, 0.052]`, in the cross-sectional, time-series and cosine views,
   instead of a dot-and-bar chart; an undefined interval is a dash.

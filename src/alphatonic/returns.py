@@ -35,23 +35,36 @@ def bar_volatility(prices: pd.DataFrame, span: int = 60, min_bars: int = 20) -> 
 
     The estimate at row `t` is the exponentially weighted standard deviation of the one-bar
     returns ending at or before `t`, so it is known when the score at `t` is observed. A
-    one-bar return needs prices on two consecutive rows; across a gap the last estimate carries
-    forward. The estimate is missing until `min_bars` returns have been seen, and where it is
-    zero (prices constant over the whole lookback).
+    one-bar return needs prices on two consecutive rows, and a return `k` rows back has weight
+    `(1 - 2 / (span + 1)) ** k`, whether or not the rows between have prices.
+
+    The estimate is missing (`NaN`) unless the returns that moved (finite and not exactly zero)
+    carry at least the weight that `min_bars` consecutive latest bars would. Without gaps or
+    unchanged prices that is the first `min_bars` returns. Across a gap, or a run of unchanged
+    prices, the last estimate carries forward only while that holds (about 22 bars at the
+    defaults, once warmed up); after a longer one it returns when enough new returns have been
+    seen (`min_bars` of them after a long gap). It is also missing where it is zero.
 
     Args:
         prices: Prices with one row per bar and one column per asset. Rows before the
             evaluation window are welcome: they warm the estimate up.
         span: Span of the exponential weights, in bars.
-        min_bars: One-bar returns needed before the first estimate.
+        min_bars: Consecutive latest bars whose weight the moving returns must reach.
 
     Returns:
         A frame shaped like `prices` holding the standard deviation of a one-bar return.
     """
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         returns = prices / prices.shift(1) - 1
-    volatility = returns.where(np.isfinite(returns)).ewm(span=span, min_periods=min_bars).std()
-    return volatility.where(volatility > 0)
+    returns = returns.where(np.isfinite(returns))
+    volatility = returns.ewm(span=span, min_periods=min_bars).std()
+    # An unchanged price says nothing about the scale of a move, so only moves count here.
+    moved = (returns.notna() & returns.ne(0)).astype(float)
+    weight = moved.ewm(span=span).sum()
+    decay = 1 - 2 / (span + 1)
+    needed = (1 - decay**min_bars) / (1 - decay)
+    # The slack absorbs rounding when exactly `min_bars` consecutive returns have been seen.
+    return volatility.where((volatility > 0) & (weight >= needed * (1 - 1e-9)))
 
 
 def scale_by_volatility(
