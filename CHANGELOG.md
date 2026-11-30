@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Changed
 
 - The volatility estimate behind `vol_scaled` targets (the default time-series target) is now
@@ -35,11 +37,6 @@ All notable changes are listed here. The format follows
   `p × trials`, and the family's trial count. Buttons switch to the cross-sectional, time-series or
   cosine columns, or to all of them, and replace the checkboxes. A link without `show` now gives the
   overview, and `?show=cs,ts,cosine,testing` every column.
-
-### Removed
-
-- The data columns of the list of trials (window, bar length, assets, `context` and creation time)
-  and the `data` value of `show`, which is now ignored. A row's details give the same data.
 - Trials that were not evaluated at the chosen horizon are counted above the list and left out,
   instead of each taking a row of dashes; `?rows=all` lists them. With more than six horizons the
   horizon is chosen from a menu that gives the number of trials at each.
@@ -48,11 +45,19 @@ All notable changes are listed here. The format follows
 - The quantile returns charts of the tearsheet draw one panel per horizon, each with its own y
   scale, instead of every horizon on one scale. With horizons far apart (1 bar and 480 bars, say)
   the longest one flattened the others into a line along zero.
+
+### Fixed
+
 - A tearsheet drawn by `Study.render_tearsheet` or the server shows its family's count of trials
   now, the count the list of trials multiplies p-values by, and the trial's place in it ("5 of
   momentum; this one was number 2"). It used to show the count when the trial ran, which
   disagreed with the list once later trials existed. A tearsheet written by
   `evaluate(report=True)` still gives the count when the trial ran, and now says so.
+
+### Removed
+
+- The data columns of the list of trials (window, bar length, assets, `context` and creation time)
+  and the `data` value of `show`, which is now ignored. A row's details give the same data.
 
 ### Added
 
