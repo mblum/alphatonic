@@ -107,8 +107,8 @@ The site is built with [Zensical](https://zensical.org/) and the API pages are r
 mkdocstrings from docstrings (Google style):
 
 ```sh
-uv run --group docs zensical serve            # preview
-uv run --group docs zensical build --strict   # what CI runs
+uv run --group docs zensical serve                    # preview
+uv run --group docs zensical build --clean --strict   # what CI runs
 ```
 
 Python code blocks in the root Markdown files and `docs/` must actually run; the documentation tests
@@ -151,10 +151,12 @@ it.
    CI runs on every push to a `release-*` branch, so it tests the last commit exactly as it will
    be tagged. It also runs on the pull request, merged into `master`, which shows what the merge
    will do; GitHub skips that run while the pull request has a merge conflict.
-2. When CI on the branch is green, tag its last commit. Do not push the tag yet:
+2. When CI on the branch is green, tag its last commit. Pull first, so that you tag the commit
+   CI tested even if it was pushed from another clone. Do not push the tag yet:
 
     ```sh
     git switch release-X.Y.Z
+    git pull --ff-only
     git tag -a X.Y.Z -m "alphatonic X.Y.Z"
     ```
 
