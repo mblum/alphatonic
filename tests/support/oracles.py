@@ -38,32 +38,54 @@ def returns(prices, horizon, delay=0):
     return result
 
 
-def volatility(prices, span, min_bars):
+def volatility(prices, span, min_bars, clip=5.0):
     """One asset's exponentially weighted standard deviation of one-bar returns, row by row.
 
     A return `k` rows back has weight `decay ** k`. The estimate is missing unless the returns
-    that moved weigh at least as much as `min_bars` consecutive latest bars would.
+    that moved weigh at least as much as `min_bars` consecutive latest bars would. With `clip`,
+    the estimate is computed once from the returns as they are; each return is then limited to
+    `clip` times that first estimate of the row before (when there is one) and the estimate is
+    computed again.
     """
     decay = 1 - 2 / (span + 1)
     needed = fsum(decay**k for k in range(min_bars))
-    result = []
-    for t in range(len(prices)):
-        pairs = [
-            (decay ** (t - i), prices[i] / prices[i - 1] - 1)
-            for i in range(1, t + 1)
-            if np.isfinite(prices[i]) and np.isfinite(prices[i - 1])
-        ]
-        moved = fsum(w for w, r in pairs if r != 0)
-        if len(pairs) < max(min_bars, 2) or moved < needed - 1e-12:
-            result.append(np.nan)
-            continue
-        total = fsum(w for w, _ in pairs)
-        mean = fsum(w * r for w, r in pairs) / total
-        variance = fsum(w * (r - mean) ** 2 for w, r in pairs) / (
-            total - fsum(w * w for w, _ in pairs) / total
-        )
-        result.append(sqrt(variance) if variance > 0 else np.nan)
-    return result
+    rows = range(len(prices))
+    raw = [
+        prices[i] / prices[i - 1] - 1
+        if i and np.isfinite(prices[i]) and np.isfinite(prices[i - 1])
+        else np.nan
+        for i in rows
+    ]
+
+    def estimate(values):
+        result = []
+        for t in rows:
+            pairs = [(decay ** (t - i), values[i]) for i in range(t + 1) if np.isfinite(raw[i])]
+            moved = fsum(w for (w, _), i in zip(pairs, _finite(raw, t), strict=True) if raw[i])
+            if len(pairs) < max(min_bars, 2) or moved < needed - 1e-12:
+                result.append(np.nan)
+                continue
+            total = fsum(w for w, _ in pairs)
+            mean = fsum(w * r for w, r in pairs) / total
+            variance = fsum(w * (r - mean) ** 2 for w, r in pairs) / (
+                total - fsum(w * w for w, _ in pairs) / total
+            )
+            result.append(sqrt(variance) if variance > 0 else np.nan)
+        return result
+
+    first = estimate(raw)
+    if clip is None:
+        return first
+    limited = list(raw)
+    for i in rows:
+        if i and np.isfinite(raw[i]) and np.isfinite(first[i - 1]):
+            limit = clip * first[i - 1]
+            limited[i] = max(-limit, min(limit, raw[i]))
+    return estimate(limited)
+
+
+def _finite(values, last):
+    return [i for i in range(last + 1) if np.isfinite(values[i])]
 
 
 def hac(values, lags):

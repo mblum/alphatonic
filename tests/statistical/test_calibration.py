@@ -7,6 +7,8 @@ Unavailability is checked separately and is required to be zero in these regimes
 
 The volatility experiment is not a test of size: it bounds how often the divisor of a
 vol-scaled target is far too small, and how many targets the estimate's requirement costs.
+The volatility-limit experiment bounds how often outliers leave the divisor far too large, and
+what the limit costs on returns whose tails are only heavy.
 """
 
 import numpy as np
@@ -169,3 +171,35 @@ def test_volatility_divisor_rarely_collapses_under_outages_and_unchanged_prices(
     record_property("below_one_third_fraction", collapsed)
     assert unavailable <= max_unavailable, {"unavailable": unavailable}
     assert collapsed <= 0.001, {"below_one_third": collapsed}
+
+
+@pytest.mark.statistical
+@pytest.mark.parametrize("tail_df", [5, 3], ids=["daily-like", "hourly-like"])
+def test_volatility_limit_contains_outliers_at_little_cost(tail_df, record_property):
+    # Mechanism: 500 independent series of 2000 one-bar returns, Student t with `tail_df`
+    # degrees of freedom scaled to a standard deviation of 1%. In the contaminated copy each
+    # bar is replaced by a 30% return (30 standard deviations) with probability 0.1%.
+    # Estimand: the 1% standard deviation of an ordinary bar. Method: the defaults (span 60,
+    # 20 minimum bars, returns limited to 5 times the estimate before them).
+    # Measures and predeclared bounds: on the contaminated series at most 1% of the estimates
+    # exceed twice the truth (without the limit about 7% do); on the clean series the median
+    # estimate is at least 0.85 of the truth, so the limit costs little when the tails are only
+    # heavy (without it the medians are 0.97 and 0.89); and after the first 20 bars no
+    # estimate is missing. Bars of one series are dependent, so the bounds leave a wide margin.
+    bars, series = 2000, 500
+    rng = np.random.default_rng(np.random.SeedSequence([77003, tail_df]))
+    returns = rng.standard_t(tail_df, (bars, series)) * np.sqrt((tail_df - 2) / tail_df) * 0.01
+    spikes = rng.random((bars, series)) < 0.001
+    ratios = {}
+    for name, values in [("clean", returns), ("spiked", np.where(spikes, 0.3, returns))]:
+        prices = pd.DataFrame(100 * np.cumprod(1 + values, axis=0))
+        ratios[name] = bar_volatility(prices).to_numpy()[20:] / 0.01
+    unavailable = int(sum(np.isnan(ratio).sum() for ratio in ratios.values()))
+    inflated = float(np.mean(ratios["spiked"] > 2))
+    median = float(np.median(ratios["clean"]))
+    record_property("unavailable", unavailable)
+    record_property("above_twice_fraction", inflated)
+    record_property("clean_median_ratio", median)
+    assert unavailable == 0
+    assert inflated <= 0.01, {"above_twice": inflated}
+    assert median >= 0.85, {"clean_median": median}
