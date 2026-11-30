@@ -21,7 +21,7 @@ uv sync --all-extras --locked                  # set up .venv with the dev tools
 uv run ruff check .                            # lint (add --fix for safe fixes)
 uv run ruff format .                           # format; CI runs `ruff format --check .`
 uv run pyright                                 # type-check src/ as Python 3.11
-uv run --group docs zensical build --strict    # build the docs site as CI does
+uv run --group docs zensical build --clean --strict  # build the docs site as CI does
 uv build && uvx twine check dist/*             # package and check the distributions
 ```
 
@@ -45,7 +45,7 @@ Before you call a change done, run `uv run pytest`, `ruff check .`, `ruff format
   command.
 - `tests/`: the test suite, organised as [TESTING.md](TESTING.md) describes.
 - `docs/`: the Zensical site, arranged by [Diátaxis](https://diataxis.fr/): `tutorials/`,
-  `how-to/`, `reference/`, `explanation/`, and `contributing/`.
+  `how-to/`, `reference/` and `explanation/`.
 - The table "Where changes belong" in `CONTRIBUTING.md` maps each kind of change to its
   module; TESTING.md assigns each module its tests.
 
@@ -131,39 +131,22 @@ Follow [TESTING.md](TESTING.md). Add a test with every fix and every feature.
 
 ## Preparing a release
 
-When asked to prepare a release, do step 1 of "Releasing" in `CONTRIBUTING.md` and stop at the
-pull request. The release is the branch as it is when tagged, so the branch holds the version
-bump and changelog and nothing else.
+"Releasing" in `CONTRIBUTING.md` is the procedure. When asked to prepare a release, do its step 1
+and stop at the pull request. This section only adds what an agent does on top of it.
 
-1. Take the version from the request. If there is none, read `[Unreleased]` in `CHANGELOG.md`,
-   suggest one (new features or changed behaviour are a minor bump, fixes alone a patch) and ask.
-   If `[Unreleased]` is empty, there is nothing to release: say so and stop.
-2. Branch `release-X.Y.Z` from the latest `master` (`git fetch origin master`, then
-   `git switch -c release-X.Y.Z origin/master`). If the task assigns a branch name, use that
-   one; the steps are the same.
-3. Run `uv version X.Y.Z`, which updates `pyproject.toml` and `uv.lock`. In `CHANGELOG.md`, rename
-   `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` with today's date (`date +%F`) and add an empty
-   `[Unreleased]` above it. Don't add features, fixes or edits to other files. If you find
-   something that needs fixing before the release, say so, and commit the fix to the branch only
-   if asked.
-4. Run the release checks in "Quality gates" in TESTING.md, `ruff check .`,
-   `ruff format --check .`, `pyright`, the docs build, and `uv build && uvx twine check dist/*`.
-   If one fails, fix the cause only when it is in the release commit itself; otherwise report it.
-5. Commit with the message "Release X.Y.Z", push the branch and open a pull request into
-   `master`. In the description, list the changelog entries and the checks you ran, and add a
-   section "To finish the release" with the steps the human follows, as commands they can copy
-   (steps 2 to 5 of "Releasing" in `CONTRIBUTING.md`, with `X.Y.Z` filled in):
-   1. Wait until CI on the branch is green.
-   2. Tag the last commit locally and do not push the tag yet:
-      `git switch release-X.Y.Z && git pull --ff-only && git tag -a X.Y.Z -m "alphatonic X.Y.Z"`.
-   3. Merge the pull request with a merge commit, not a squash or a rebase. If `master` has moved
-      and conflicts, merge locally as `CONTRIBUTING.md` describes instead.
-   4. Once CI on `master` is green, push the tag: `git push origin X.Y.Z`. This publishes the
-      documentation and uploads the package to PyPI, which accepts a version only once.
-   5. Check that the Release workflow succeeds, then delete the release branch.
-
-Don't merge the pull request, create a tag or push a tag unless asked. If you are asked to finish
-the release, follow steps 2 to 5 of "Releasing" in the order given: tag the branch, merge with a
-merge commit (never squash or rebase, which would leave the tag outside `master`), then push the
-tag. Never merge `master` into a release branch, because that puts unreleased work into the
-release.
+- Take the version from the request. If there is none, read `[Unreleased]` in `CHANGELOG.md`,
+  suggest one (new features or changed behaviour are a minor bump, fixes alone a patch) and ask.
+  If `[Unreleased]` is empty, there is nothing to release: say so and stop.
+- The branch name must start with `release-`, because CI runs on pushes and the expanded checks
+  only on `release-*` branches, and the tag needs that run. Use a branch name the task assigns
+  only if it starts with `release-`; otherwise use `release-X.Y.Z`. If you can't push a branch
+  with such a name, say so and stop.
+- Before you push, run the checks a change needs before it is done (end of "Commands" above),
+  the docs build, and `uv build && uvx twine check dist/*`.
+- In the pull request description, list the changelog entries, the checks you ran and any fixes
+  you committed, and add a section "To finish the release" with steps 2 to 5 of "Releasing" as
+  commands the human can copy, with `X.Y.Z` filled in.
+- Don't merge the pull request, create a tag or push a tag unless asked. If asked to finish the
+  release, follow steps 2 to 5 of "Releasing" in order. Never squash or rebase the merge, which
+  would leave the tag outside `master`, and never merge `master` into a release branch, which
+  would put unreleased work into the release.

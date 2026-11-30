@@ -175,7 +175,7 @@ CI (`.github/workflows/ci.yml`) runs on every pull request:
 | `test` | `pytest --hypothesis-profile=ci` on Python 3.11–3.14, each with pandas 3 and pandas 2, resolved independently of the dev lock. |
 | `minimum` | The same on Python 3.11 at NumPy 1.26.0, pandas 2.2.2, pydantic 2.6.0 and Jinja2 3.1.0. |
 | `platform` | Imports, persistence, CLI and HTTP tests on Windows and macOS. |
-| `docs-and-build` | `zensical build --strict`, `uv build`, `twine check`. |
+| `docs-and-build` | `zensical build --clean --strict`, `uv build`, `twine check`. |
 
 On a schedule and on `release-*` branches, `expanded` also runs the packaging test, the full
 calibration (`--extended`), the larger property search and the benchmarks.
