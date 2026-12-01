@@ -34,7 +34,6 @@ from alphatonic.demo import synthetic_market
 factor, prices = synthetic_market(n_assets=30, n_bars=500, ic=0.04, seed=7)
 result = evaluate(factor, prices, horizons=[1, 5])
 
-result.summary.query("method == 'spearman'")[["horizon", "mean", "ci95_lower", "ci95_upper"]]
 result.tearsheet("tearsheet.html")
 ```
 
