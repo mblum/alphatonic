@@ -162,8 +162,8 @@ class Evaluation:
             "cross_section": tables(
                 {"summary": self.summary, "periods": self.periods, "quantiles": self.quantiles}
             ),
-            "time_series": tables(self.time_series and self.time_series.tables()),
-            "persistence": tables(self.persistence and self.persistence.tables()),
+            "time_series": tables(None if self.time_series is None else self.time_series.tables()),
+            "persistence": tables(None if self.persistence is None else self.persistence.tables()),
         }
 
     def save(self, directory: str | Path) -> Path:

@@ -51,7 +51,7 @@ changed in each release.
 uv sync --all-extras --locked
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
-uv run pyright
+uv run ty check
 ```
 
 See [Contributing](https://github.com/mblum/alphatonic/blob/master/CONTRIBUTING.md)

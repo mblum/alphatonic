@@ -23,12 +23,12 @@ Local development uses Python 3.13 (`.python-version`); the library supports Pyt
 uv sync --all-extras --locked      # create .venv with the dev tools
 uv run ruff check .
 uv run ruff format --check .
-uv run pyright                     # type-check src/ using Python 3.11 compatibility
+uv run ty check                    # type-check src/ using Python 3.11 compatibility
 ```
 
-Pyright checks `src/` in standard mode using the settings in `pyproject.toml`. The dev group
-includes pandas type stubs. Select the project's `.venv` interpreter in your editor so Pylance uses
-the same dependencies; it also reads the shared Pyright settings.
+[ty](https://docs.astral.sh/ty/) checks `src/` using the settings under `[tool.ty]` in
+`pyproject.toml`. The dev group includes pandas type stubs. ty's language server reads the same
+settings, so an editor with the ty extension reports what CI does.
 
 To run the tests, follow "Local test execution" in [TESTING.md].
 

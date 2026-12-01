@@ -177,7 +177,7 @@ def render_board(
         data = study.to_dict(sort=data["sort"], descending=data["descending"])
     keys = data["context_keys"]
     position = [key for key, _, _ in COLUMNS].index("assets") + 1
-    columns = [
+    columns: list[dict[str, Any]] = [
         {
             "key": key,
             "heading": heading,
@@ -221,7 +221,7 @@ def render_board(
     signals = sorted({trial["signal"] for trial in data["trials"]})
     shown = signal if signal in signals else None
     # Every trial is given the name of its bar length, in which the page filters and labels.
-    trials = [
+    trials: list[dict[str, Any]] = [
         {
             **trial,
             "bar": "business day"
