@@ -50,7 +50,7 @@ def utc_index(index: pd.Index, name: str) -> pd.DatetimeIndex:
     # pandas-stubs omits None, which pandas accepts to clear the frequency.
     return pd.DatetimeIndex(
         index.as_unit("ns"),
-        freq=None,  # pyright: ignore[reportArgumentType]
+        freq=None,  # ty: ignore[invalid-argument-type]
         name="timestamp",
     )
 

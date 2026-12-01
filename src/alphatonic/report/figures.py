@@ -76,7 +76,7 @@ def milliseconds(timestamps: pd.Series | pd.Index) -> list[int]:
     """List timestamps as milliseconds since the epoch, UTC. A timestamp without a zone is UTC."""
     index = pd.DatetimeIndex(pd.to_datetime(timestamps, utc=True))
     since_epoch = index - pd.Timestamp(0, tz="UTC")
-    return cast("list[int]", (since_epoch // pd.Timedelta(1, "ms")).tolist())
+    return (since_epoch // pd.Timedelta(1, "ms")).tolist()
 
 
 def status_slots(statuses: list[str]) -> dict[str, int]:

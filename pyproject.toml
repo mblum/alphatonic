@@ -65,9 +65,9 @@ docs = [
 ]
 quality = [
     "pandas-stubs>=3.0.5.260914",
-    "pyright>=1.1.414",
     "ruff>=0.17.2",
     "twine>=7.0.0",
+    "ty>=0.0.115",
 ]
 test = [
     "build>=1.6.1",
@@ -112,12 +112,12 @@ convention = "google"
 "tests/**" = ["D"]
 "benchmarks/**" = ["D"]
 
-[tool.pyright]
+[tool.ty.environment]
+python = ".venv"
+python-version = "3.11"
+
+[tool.ty.src]
 include = ["src"]
-pythonVersion = "3.11"
-typeCheckingMode = "standard"
-venvPath = "."
-venv = ".venv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

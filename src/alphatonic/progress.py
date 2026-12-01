@@ -9,7 +9,7 @@ alphatonic depending on either.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from typing import Protocol, TypeVar
 
@@ -28,7 +28,7 @@ ProgressFactory = Callable[[str, int | None], AbstractContextManager[Advance]]
 
 
 @contextmanager
-def silent(description: str, total: int | None = None) -> Iterator[Advance]:
+def silent(description: str, total: int | None = None) -> Generator[Advance, None, None]:
     """Report nothing. This is the default progress display."""
 
     def advance(steps: int = 1, *, description: str | None = None) -> None:

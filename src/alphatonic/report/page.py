@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from functools import cache
 from importlib.resources import files
+from typing import Any
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 
@@ -39,9 +40,11 @@ def environment() -> Environment:
         autoescape=select_autoescape(["html"]),
     )
     environment.policies["json.dumps_kwargs"] = {"sort_keys": True, "allow_nan": False}
-    environment.globals["stylesheet"] = stylesheet()
-    environment.globals["libraries"] = libraries()
-    environment.globals["chart_script"] = static(CHARTS)
+    # Jinja leaves `globals` unannotated, so a type checker would take its type from the defaults.
+    namespace: dict[str, Any] = environment.globals
+    namespace["stylesheet"] = stylesheet()
+    namespace["libraries"] = libraries()
+    namespace["chart_script"] = static(CHARTS)
     return environment
 
 

@@ -719,7 +719,7 @@ def _data_end(prices: pd.DataFrame) -> datetime | None:
     if not isinstance(prices, pd.DataFrame) or len(prices) < 2:
         return None
     index = utc_index(prices.index, "prices").sort_values()
-    return cast(pd.Timestamp, index[-1] + index.to_series().diff().median()).to_pydatetime()
+    return (index[-1] + index.to_series().diff().median()).to_pydatetime()
 
 
 def _assets(result: Evaluation) -> list[str]:

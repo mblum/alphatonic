@@ -20,7 +20,7 @@ Python 3.13 (`.python-version`), but the code must run on 3.11 to 3.14.
 uv sync --all-extras --locked                  # set up .venv with the dev tools
 uv run ruff check .                            # lint (add --fix for safe fixes)
 uv run ruff format .                           # format; CI runs `ruff format --check .`
-uv run pyright                                 # type-check src/ as Python 3.11
+uv run ty check                                # type-check src/ as Python 3.11
 uv run --group docs zensical build --clean --strict  # build the docs site as CI does
 uv build && uvx twine check dist/*             # package and check the distributions
 ```
@@ -29,7 +29,7 @@ The commands that run the tests and check the oldest and newest supported depend
 "Local test execution" in [TESTING.md](TESTING.md).
 
 Before you call a change done, run `uv run pytest`, `ruff check .`, `ruff format --check .` and
-`pyright`. Also build the docs when you touch `docs/` or a public docstring. CI
+`ty check`. Also build the docs when you touch `docs/` or a public docstring. CI
 (`.github/workflows/ci.yml`) runs these.
 
 ## Layout
@@ -76,7 +76,7 @@ Before you call a change done, run `uv run pytest`, `ruff check .`, `ruff format
   reference, so write them for users: what the function returns, units, and when a value is
   `NaN`.
 - Modules start with a docstring and `from __future__ import annotations`. Type every
-  function in `src/`; pyright runs in standard mode.
+  function in `src/`; ty checks them.
 - Write for Python 3.11: no `type` statements or PEP 695 generics. Supported dependencies go
   back to pandas 2.2.2, NumPy 1.26 and pydantic 2.6, and both pandas 2 and 3 are supported. Where
   they differ, branch on the version as `persistence.py` does.

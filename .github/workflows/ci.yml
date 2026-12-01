@@ -23,7 +23,7 @@ jobs:
       - run: uv sync --locked --no-default-groups --group test --group quality
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
-      - run: uv run --no-sync pyright
+      - run: uv run --no-sync ty check
 
   test:
     name: Python ${{ matrix.python }}, ${{ matrix.pandas }}
