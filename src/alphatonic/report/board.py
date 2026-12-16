@@ -19,7 +19,7 @@ import pandas as pd
 
 from alphatonic.report.figures import span
 from alphatonic.report.page import environment
-from alphatonic.study import DESCENDING, Study
+from alphatonic.study import DESCENDING, Study, _context_text
 
 COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("signal", "Signal", "Trial"),
@@ -48,7 +48,7 @@ COLUMNS: tuple[tuple[str, str, str], ...] = (
 )
 """The columns of the page by board column, with their headings and groups, in display order.
 Every column but those of `INTERVALS` sorts the page. The caller's context keys join the `Data`
-group after `assets`."""
+group after `assets`; one whose values are all numbers is right-aligned like the statistics."""
 
 NAMES: dict[str, str] = {
     "cs_ci": "Newey–West 95% interval of the rank IC",
@@ -183,8 +183,12 @@ def render_board(
             "heading": heading,
             "name": NAMES.get(key),
             "group": group,
-            "numeric": key in {"cs_ic", "cs_ci", "cs_z", "cs_p", "trials", "adjusted_p", "assets"}
-            or key.startswith("ts_"),
+            "numeric": (
+                _numeric(data["trials"], key)
+                if key in keys
+                else key in {"cs_ic", "cs_ci", "cs_z", "cs_p", "trials", "adjusted_p", "assets"}
+                or key.startswith("ts_")
+            ),
             "sortable": key not in INTERVALS,
             "order": _next_order(key, data["sort"], data["descending"]),
         }
@@ -334,6 +338,7 @@ def render_board(
             number=_number,
             p_value=_p_value,
             when=_when,
+            fact=_context_text,
         )
     )
 
@@ -380,10 +385,21 @@ def _matches(trial: dict[str, Any], terms: Sequence[str]) -> bool:
         trial["note"] or "",
         trial["sample"].replace("_", " "),
         *(f"{name}={value}" for name, value in trial["parameters"].items()),
-        *(str(value) for value in trial["context"].values()),
+        *(_context_text(value) for value in trial["context"].values()),
     ]
     text = " ".join(said).lower()
     return all(term in text for term in terms)
+
+
+def _numeric(trials: list[dict[str, Any]], key: str) -> bool:
+    """Whether every trial that gives the context key gives a number, which is not a boolean.
+
+    The board sorts such a column by value, so the page aligns its digits on the right.
+    """
+    values = [trial["context"][key] for trial in trials if key in trial["context"]]
+    return bool(values) and all(
+        isinstance(value, int | float) and not isinstance(value, bool) for value in values
+    )
 
 
 def _varying(trials: list[dict[str, Any]]) -> dict[str, set[str]]:
