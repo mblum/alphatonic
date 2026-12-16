@@ -19,7 +19,7 @@ import pandas as pd
 
 from alphatonic.report.figures import span
 from alphatonic.report.page import environment
-from alphatonic.study import DESCENDING, Study
+from alphatonic.study import DESCENDING, TESTS, Study
 
 COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("signal", "Signal", "Trial"),
@@ -27,23 +27,25 @@ COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("cs_ci", "95% interval", "Cross-sectional"),
     ("cs_z", "z", "Cross-sectional"),
     ("cs_p", "p", "Cross-sectional"),
-    ("adjusted_p", "p × trials", "Cross-sectional"),
+    ("adjusted_p", "Adjusted p", "Cross-sectional"),
     ("ts_ic", "Rank IC", "Time-series"),
     ("ts_ci", "95% interval", "Time-series"),
     ("ts_t", "t", "Time-series"),
     ("ts_p", "p", "Time-series"),
-    ("ts_adjusted_p", "p × trials", "Time-series"),
+    ("ts_adjusted_p", "Adjusted p", "Time-series"),
     ("ts_cosine", "Cosine", "Cosine"),
     ("ts_cosine_ci", "95% interval", "Cosine"),
     ("ts_cosine_t", "t", "Cosine"),
     ("ts_cosine_p", "p", "Cosine"),
-    ("ts_cosine_adjusted_p", "p × trials", "Cosine"),
+    ("ts_cosine_adjusted_p", "Adjusted p", "Cosine"),
     ("ts_timing", "Timing", "Cosine"),
     ("start", "Window", "Data"),
     ("bar", "Bars", "Data"),
     ("assets", "Assets", "Data"),
     ("created_at", "Created", "Data"),
     ("trials", "Trials", "Multiple testing"),
+    ("comparisons", "Comparisons", "Multiple testing"),
+    ("primary_adjusted_p", "Primary p", "Multiple testing"),
     ("sample", "Sample", "Multiple testing"),
 )
 """The columns of the page by board column, with their headings and groups, in display order.
@@ -60,9 +62,24 @@ NAMES: dict[str, str] = {
     "ts_cosine_ci": "Block-bootstrap 95% interval of the mean cosine IC over assets",
     "ts_cosine_t": "t-statistic of the cosine IC",
     "ts_cosine_p": "p-value of the cosine IC",
+    "adjusted_p": "p-value of the rank IC, adjusted for the family's comparisons",
+    "ts_adjusted_p": "p-value of the rank IC, adjusted for the family's comparisons",
+    "ts_cosine_adjusted_p": "p-value of the cosine IC, adjusted for the family's comparisons",
+    "comparisons": "The family's trials times the trial's horizons times its three tests",
+    "primary_adjusted_p": "The p-value of the family's declared primary test, times its trials",
 }
 """What the columns with a terse heading hold, for their tooltips and for the line that explains
 a ranking."""
+
+PRIMARY: dict[str, str] = {
+    "adjusted_p": "cs",
+    "ts_adjusted_p": "ts",
+    "ts_cosine_adjusted_p": "ts_cosine",
+}
+"""The adjusted p-value columns by the test they adjust, which a family can declare primary."""
+
+TEST_GROUPS: dict[str, str] = {"cs": "cross-sectional", "ts": "time-series", "ts_cosine": "cosine"}
+"""Each test by the group of columns that holds it, as a row's tag names its primary test."""
 
 GROUPS: dict[str, str] = {
     "Cross-sectional": "cs",
@@ -88,10 +105,11 @@ OVERVIEW: tuple[str, ...] = (
     "ts_cosine",
     "ts_cosine_adjusted_p",
     "trials",
+    "comparisons",
 )
 """The columns of the default view, beside the signal: the estimate of each analysis with its
-p-value times the family's trial count, and that count. The rest of a group, its interval
-among them, is one view away."""
+p-value adjusted for the family's comparisons, the family's trial count and its comparisons. The
+rest of a group, its interval among them, is one view away."""
 
 VIEWS: tuple[tuple[str, str | None], ...] = (
     ("Overview", None),
@@ -125,6 +143,7 @@ RANKED: dict[str, bool] = {
     "ts_cosine_p": False,
     "ts_cosine_adjusted_p": False,
     "ts_timing": True,
+    "primary_adjusted_p": False,
 }
 """The statistics the page numbers its rows by when it is sorted by one, each with whether a
 larger value is better. Rank 1 is the best value however the page is ordered."""
@@ -155,9 +174,9 @@ def render_board(
         show: The column groups to show, as names of `GROUPS` (`cs`, `testing`, `ts`,
             `cosine`), in one string separated by commas or in several. Names that are not
             groups are ignored, and an empty string shows only the trial. Default: the overview,
-            which is each analysis's estimate with its `p × trials`, and the trial count. A
-            column that the page is sorted by, other than `created_at`, is shown whatever the
-            groups.
+            which is each analysis's estimate with its adjusted p-value, the trial count and the
+            comparisons. A column that the page is sorted by, other than `created_at`, is shown
+            whatever the groups.
         search: Show only the trials whose signal, parameters, note, context or identifier
             contain every word of this text, whatever the case.
         rows: `all` also lists the trials that were not evaluated at the horizon, which have no
@@ -183,7 +202,18 @@ def render_board(
             "heading": heading,
             "name": NAMES.get(key),
             "group": group,
-            "numeric": key in {"cs_ic", "cs_ci", "cs_z", "cs_p", "trials", "adjusted_p", "assets"}
+            "numeric": key
+            in {
+                "cs_ic",
+                "cs_ci",
+                "cs_z",
+                "cs_p",
+                "adjusted_p",
+                "trials",
+                "comparisons",
+                "primary_adjusted_p",
+                "assets",
+            }
             or key.startswith("ts_"),
             "sortable": key not in INTERVALS,
             "order": _next_order(key, data["sort"], data["descending"]),
@@ -330,6 +360,11 @@ def render_board(
             link=link,
             ranked_by=ranked_by,
             holdout_uses=sum(family["holdout_uses"] for family in families.values()),
+            families=sum(family["trials"] > 0 for family in families.values()),
+            declared=sum(family["primary"] is not None for family in families.values()),
+            primary_of=PRIMARY,
+            test_groups=TEST_GROUPS,
+            tests=TESTS,
             significant=SIGNIFICANT,
             number=_number,
             p_value=_p_value,
@@ -444,7 +479,7 @@ def _tiles(rows: list[dict[str, Any]], data: dict[str, Any]) -> list[dict[str, A
     """The headline figures of the trials shown, each with the trial or family behind it.
 
     The best-looking rank IC comes with its adjusted p-value, so that it is never read without the
-    number of alternatives tried. A figure that cannot be computed is a dash with the reason.
+    number of comparisons. A figure that cannot be computed is a dash with the reason.
     """
     if not rows:
         return []
@@ -475,17 +510,23 @@ def _tiles(rows: list[dict[str, Any]], data: dict[str, Any]) -> list[dict[str, A
         looked = f"holdout from {_when(data['holdout_start'])} UTC"
     else:
         looked = "no holdout set"
+
+    def counted(trial: dict[str, Any]) -> str:
+        """What the trial's cross-sectional p-value was adjusted for."""
+        if trial["primary"] == "cs":
+            count = trial["trials"]
+            return f"primary test · {count} trial{'' if count == 1 else 's'} in its family"
+        count = trial["comparisons"]
+        return f"{count} comparison{'' if count == 1 else 's'} in its family"
+
     return [
         {
-            "label": "Lowest p × trials",
+            "label": "Lowest adjusted p",
             "figure": "–" if lowest is None else _p_value(lowest["adjusted_p"]),
             "detail": (
                 "no p-value at this horizon"
                 if lowest is None
-                else (
-                    f"p {_p_value(lowest['cs_p'])} · {lowest['trials']} "
-                    f"trial{'' if lowest['trials'] == 1 else 's'} in its family"
-                )
+                else f"p {_p_value(lowest['cs_p'])} · {counted(lowest)}"
             ),
             **about(lowest),
         },
@@ -495,7 +536,7 @@ def _tiles(rows: list[dict[str, Any]], data: dict[str, Any]) -> list[dict[str, A
             "detail": (
                 "no rank IC at this horizon"
                 if highest is None
-                else f"p × trials {_p_value(highest['adjusted_p'])}"
+                else f"adjusted p {_p_value(highest['adjusted_p'])}"
             ),
             **about(highest),
         },

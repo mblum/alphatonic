@@ -24,9 +24,11 @@ progress utilities live in the submodules shown below.
 
 ::: alphatonic.Study
     options:
-      members: [window, evaluate, trials, unreadable, trial, evaluation, render_tearsheet, board, to_dict]
+      members: [window, declare, evaluate, declarations, trials, unreadable, trial, evaluation, render_tearsheet, board, to_dict]
 
 ::: alphatonic.Trial
+
+::: alphatonic.Declaration
 
 ::: alphatonic.HoldoutError
 

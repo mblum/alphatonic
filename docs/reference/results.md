@@ -135,8 +135,11 @@ allow_nan=False)`:
 - a table is an object of equally long columns, `{"column": [value, ...]}`, named and ordered as
   in the table above, so `pandas.DataFrame(table)` rebuilds it.
 
-Each document starts with `format` and `format_version` (1). Fields may be added within a version;
-renaming, removing or reinterpreting one increments it.
+Each document starts with `format` and `format_version`: 1 for `alphatonic.evaluation` and 2 for
+`alphatonic.study`. Fields may be added within a version; renaming, removing or reinterpreting one
+increments it. Version 2 of the study document adjusts `adjusted_p`, `ts_adjusted_p` and
+`ts_cosine_adjusted_p` for the family's comparisons and its declared primary test; in version 1
+they were the p-values times the family's trials.
 
 ### `Evaluation.to_dict()`
 
@@ -165,18 +168,18 @@ assets, horizons and rolling windows: 30 assets, three horizons and 1,500 daily 
 | `name`, `holdout_start` | The study's name and holdout boundary, or null. |
 | `horizon`, `horizons` | The horizon of the statistics (default: the smallest), and the horizons of all trials. |
 | `sort`, `descending` | The order of `trials`: a board column (default `created_at`) and its direction. |
-| `context_keys` | The caller's context keys across all trials, in order of appearance. |
-| `families` | Per family: `trials` and `holdout_uses`. |
+| `context_keys` | The caller's context keys across all trials, in order of appearance, but for any named like a board column. |
+| `families` | Per family: `trials`, `holdout_uses`, and `primary`, the declared primary test as `horizon`, `test` and `declared_at`, or null. A family declared before its first trial is listed with `trials` 0. |
 | `trials` | One object per trial, in the board's order. |
-| `unreadable` | Records that exist but cannot be read, relative to the study's directory. |
+| `unreadable` | Records and declarations that exist but cannot be read, relative to the study's directory. |
 
 Each trial carries the record's `id`, `created_at`, `signal`, `family`, `summary`, `parameters`,
 `note`, `sample`, `start`, `end`, `horizons`, `delay` and `bar_seconds`; the board's `assets` (a
 count), `cs_ic`, `cs_z`, `cs_p`, `adjusted_p`, `ts_ic`, `ts_t`, `ts_p`, `ts_adjusted_p`,
-`ts_cosine`, `ts_cosine_t`, `ts_cosine_p`, `ts_cosine_adjusted_p`, `ts_timing`, `trials` and
-`holdout_uses` at the document's horizon; the 95% interval of `cs_ic` as `cs_ci_lower` and
-`cs_ci_upper` (the Newey–West normal-approximation interval of the evaluation, null where it has no
-inference at that horizon); the 95% block-bootstrap intervals of the mean over assets of `ts_ic` as
+`ts_cosine`, `ts_cosine_t`, `ts_cosine_p`, `ts_cosine_adjusted_p`, `ts_timing`, `trials`,
+`comparisons`, `primary`, `primary_adjusted_p` and `holdout_uses` at the document's horizon; the
+95% interval of `cs_ic` as `cs_ci_lower` and `cs_ci_upper` (the Newey–West normal-approximation
+interval of the evaluation, null where it has no inference at that horizon); the 95% block-bootstrap intervals of the mean over assets of `ts_ic` as
 `ts_ci_lower` and `ts_ci_upper`, and of `ts_cosine` as `ts_cosine_ci_lower` and
 `ts_cosine_ci_upper` (null where the bootstrap was off or had too few draws); its `context` as an object; and `files`, the paths of its
 `record` and `tearsheet` relative to the study's directory. `tearsheet` is null if the trial has
@@ -206,6 +209,21 @@ Each trial of a `Study` is a directory named by its identifier, such as
 | `tables/` | The files written by `save`, reloadable with `Study.evaluation`. |
 | `tearsheet.html` | The tearsheet, only if `Study.evaluate` was called with `report=True`. Otherwise `Study.render_tearsheet` and the server draw it from `tables/`. |
 
+A family's declaration, made by `Study.declare`, is a file in the study's `declarations/`
+directory, named after the family and the first 16 hexadecimal digits of the SHA-256 of its name
+in UTF-8, such as `momentum-446be308664e1964.json`. It is written to a temporary file first and
+appears under its name whole; an existing declaration is never replaced. Fields it does not know
+are ignored when it is read. A declaration that cannot be read, is of another `format_version`
+or is not named after the family it declares is listed by `Study.unreadable`, and its family
+counts as undeclared.
+
+| Field | Contents |
+| --- | --- |
+| `format_version` | 1. |
+| `family` | The family it covers. |
+| `horizon`, `test` | The primary test: its horizon in bars, and `cs`, `ts` or `ts_cosine`. |
+| `declared_at` | When it was declared (UTC). |
+
 `record.json` holds these fields. Fields it does not know are ignored when it is read, and a record
 without `family` is counted under its `signal`.
 
@@ -225,11 +243,19 @@ without `family` is counted under its `signal`.
 `Study.board(horizon)` has one row per trial, indexed by `id`: `created_at`, `signal`, `family`,
 `parameters`, `sample`, `start`, `end`, `assets` (a count), `bar`, `horizon`, then `cs_ic`, `cs_z`
 and `cs_p` (mean cross-sectional Spearman IC, its Newey–West z-statistic and p-value), `adjusted_p`
-(`cs_p` times `trials`, at most 1), `ts_ic`, `ts_t`, `ts_p` and `ts_adjusted_p` (mean time-series
-Spearman IC, its t-statistic, its p-value, and that p-value times `trials`, at most 1), `ts_cosine`,
-`ts_cosine_t`, `ts_cosine_p` and `ts_cosine_adjusted_p` (the same for the cosine), `ts_timing` (the
-cosine's timing part), `trials` and `holdout_uses` (per family), `note`, and one column per context
-key.
+(`cs_p` adjusted as below), `ts_ic`, `ts_t`, `ts_p` and `ts_adjusted_p` (mean time-series Spearman
+IC, its t-statistic, its p-value, and that p-value adjusted), `ts_cosine`, `ts_cosine_t`,
+`ts_cosine_p` and `ts_cosine_adjusted_p` (the same for the cosine), `ts_timing` (the cosine's timing
+part), `trials` (per family), `comparisons`, `primary`, `primary_adjusted_p`, `holdout_uses` (per
+family), `note`, and one column per context key.
+
+| Column | Contents |
+| --- | --- |
+| `trials` | The trials of the family, across all parameters and both samples. |
+| `comparisons` | `trials` times the number of the trial's horizons times 3, the tests `cs`, `ts` and `ts_cosine`. |
+| `primary` | The family's declared test (`cs`, `ts` or `ts_cosine`) on a row at its declared horizon; otherwise missing. |
+| `primary_adjusted_p` | The trial's p-value of the declared test at the declared horizon times `trials`, at most 1, whatever the board's horizon; `NaN` for an undeclared family, or a trial without that p-value. |
+| `adjusted_p`, `ts_adjusted_p`, `ts_cosine_adjusted_p` | In an undeclared family, the p-value times `comparisons`, at most 1. In a declared family, the primary test at its horizon is `primary_adjusted_p`; any other is the larger of `primary_adjusted_p` and the p-value times `comparisons`, at most 1, so `NaN` where `primary_adjusted_p` is. |
 
 ## Signal persistence
 

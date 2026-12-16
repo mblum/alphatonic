@@ -89,3 +89,16 @@ def test_finished_record_without_tables_has_no_report(panel, config, tmp_path):
     shutil.rmtree(tmp_path / trial.id / "tables")
     assert server.respond(s, f"/{trial.id}/tearsheet.html?render").status == 404
     assert server.respond(s, f"/{trial.id}/arbitrary.csv").status == 404
+
+
+def test_json_list_carries_the_declared_primary_test(panel, config, tmp_path):
+    s = Study(tmp_path)
+    s.declare("signal", horizon=3, test="ts_cosine")
+    trial = s.evaluate(*panel, config, signal="signal")
+    document = json.loads(server.respond(s, "/study.json?horizon=3").body)
+    assert document["format"] == "alphatonic.study" and document["format_version"] == 2
+    assert document["families"]["signal"]["primary"]["test"] == "ts_cosine"
+    row = document["trials"][0]
+    assert (row["id"], row["primary"], row["comparisons"]) == (trial.id, "ts_cosine", 6)
+    page = server.respond(s, "/?horizon=3").body.decode()
+    assert ">primary: cosine</span>" in page

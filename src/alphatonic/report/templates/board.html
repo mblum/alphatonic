@@ -12,7 +12,8 @@
 <header>
   <h1>Trials · {{ title }}</h1>
   <p class="lead">
-    {{ data.trials | length }} trial{{ '' if data.trials | length == 1 else 's' }} saved in {{ data.families | length }} famil{{ 'y' if data.families | length == 1 else 'ies' }}
+    {{ data.trials | length }} trial{{ '' if data.trials | length == 1 else 's' }} saved in {{ families }} famil{{ 'y' if families == 1 else 'ies' }}
+    {%- if declared %} · {{ declared }} primary test{{ '' if declared == 1 else 's' }} declared{% endif %}
     {%- if holdout_uses %} · {{ holdout_uses }} holdout evaluation{{ '' if holdout_uses == 1 else 's' }}{% endif %}
     {%- if data.holdout_start %} · holdout from {{ when(data.holdout_start) }} UTC{% endif %}.
     Statistics are at a horizon of {{ bars(data.horizon or 1) }}.
@@ -129,6 +130,7 @@
               <div class="name">
                 {%- if trial.files.tearsheet %}<a class="signal" href="{{ trial.files.tearsheet }}"{% if trial.summary %} title="{{ trial.summary }}"{% endif %}>{{ trial.signal }}</a>{% else %}<span class="signal"{% if trial.summary %} title="{{ trial.summary }}"{% endif %}>{{ trial.signal }}</span>{% endif %}
                 {%- if mixed_bars %} <span class="tag" title="Length of a bar">{{ trial.bar }}</span>{% endif %}
+                {%- if trial.primary %} <span class="tag" title="The family declared this test at this horizon before its first trial, so its p-value is multiplied by the trials alone">primary: {{ test_groups[trial.primary] }}</span>{% endif %}
                 {%- if trial.sample == 'holdout' and 'sample' not in keys %} {{ holdout(trial) }}{% endif %}
                 {%- if trial.note %} <span class="note" title="{{ trial.note }}">{{ trial.note }}</span>{% endif -%}
               </div>
@@ -138,11 +140,14 @@
           {% elif key in trial.intervals %}<td class="number subtle">{{ trial.intervals[key] }}</td>
           {% elif key in ('ts_t', 'ts_cosine_t') %}<td class="number subtle">{{ number(trial[key], 2) }}</td>
           {% elif key in ('ts_p', 'ts_cosine_p') %}<td class="number subtle">{{ p_value(trial[key]) }}</td>
-          {% elif key in ('adjusted_p', 'ts_adjusted_p', 'ts_cosine_adjusted_p') %}{% if trial[key] is not none and trial[key] <= significant %}<td class="number"><strong>{{ p_value(trial[key]) }}</strong></td>{% else %}<td class="number subtle">{{ p_value(trial[key]) }}</td>{% endif %}
+          {% elif key in ('adjusted_p', 'ts_adjusted_p', 'ts_cosine_adjusted_p', 'primary_adjusted_p') %}
+          {%- set adjusted_by = ("The family's declared primary test: p × " ~ trial.trials ~ (" trial" if trial.trials == 1 else " trials")) if trial.primary and trial.primary == primary_of.get(key) else none -%}
+          {%- if trial[key] is not none and trial[key] <= significant %}<td class="number"{% if adjusted_by %} title="{{ adjusted_by }}"{% endif %}><strong>{{ p_value(trial[key]) }}</strong></td>{% else %}<td class="number subtle"{% if adjusted_by %} title="{{ adjusted_by }}"{% endif %}>{{ p_value(trial[key]) }}</td>{% endif %}
           {% elif key.startswith('ts_') %}<td class="number">{{ number(trial[key], 4) }}</td>
           {% elif key == 'cs_z' %}<td class="number subtle">{{ number(trial.cs_z, 2) }}</td>
           {% elif key == 'cs_p' %}<td class="number subtle">{{ p_value(trial.cs_p) }}</td>
           {% elif key == 'trials' %}<td class="number subtle">{{ trial.trials }}</td>
+          {% elif key == 'comparisons' %}<td class="number subtle">{{ trial.comparisons }}</td>
           {% elif key == 'sample' %}<td>{{ sample(trial) }}</td>
           {% elif key == 'start' %}<td class="subtle">{{ when(trial.start, '%Y-%m-%d') }} – {{ when(trial.end, '%Y-%m-%d') }}</td>
           {% elif key == 'bar' %}<td class="subtle">{{ trial.bar }}</td>
@@ -174,6 +179,8 @@
                 <p class="label" id="data-{{ loop.index }}">Data</p>
                 <dl class="pairs" aria-labelledby="data-{{ loop.index }}">
                   {% if trial.family != trial.signal %}<div><dt>Family</dt><dd>{{ trial.family }}</dd></div>{% endif %}
+                  {% set declared_test = data.families[trial.family].primary %}
+                  <div><dt>Primary test</dt><dd>{% if declared_test %}{{ tests[declared_test.test] }} at {{ bars(declared_test.horizon) }}, declared {{ when(declared_test.declared_at) }} UTC{% else %}none declared{% endif %}</dd></div>
                   <div><dt>Sample</dt><dd>{{ sample(trial) }}</dd></div>
                   <div><dt>Window</dt><dd>{{ when(trial.start, '%Y-%m-%d') }} – {{ when(trial.end, '%Y-%m-%d') }}</dd></div>
                   <div><dt>Bars</dt><dd>{{ trial.bar }}</dd></div>

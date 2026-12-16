@@ -116,11 +116,12 @@ def test_board_overview_views_horizon_search_and_escaping(panel, config, tmp_pat
         parameters={"length": 20, "scale": "atr"},
         note="neighbour <b>",
     )
-    overview = ["Rank IC", "z", "p × trials", "Rank IC", "p × trials", "Cosine", "p × trials"]
+    overview = ["Rank IC", "z", "Adjusted p", "Rank IC", "Adjusted p", "Cosine", "Adjusted p"]
 
     page = render_board(study)
     parsed = Board(page)
-    assert parsed.headings == ["Signal", *overview, "Trials"] and parsed.trials == 2
+    assert parsed.headings == ["Signal", *overview, "Trials", "Comparisons"]
+    assert parsed.trials == 2
     assert all("src" not in script for script in parsed.scripts)
     assert "neighbour &lt;b&gt;" in page and "neighbour <b>" not in page
     # A row is one line: the parameters are only in its details, with those that vary in bold.
@@ -131,7 +132,7 @@ def test_board_overview_views_horizon_search_and_escaping(panel, config, tmp_pat
     assert Board(render_board(study, show="data")).headings == ["Signal"]
     assert Board(render_board(study, show="")).headings == ["Signal"]
     everything = Board(render_board(study, show="cs,ts,cosine,testing"))
-    assert len(everything.headings) == 19 and "Window" not in everything.headings
+    assert len(everything.headings) == 21 and "Window" not in everything.headings
     assert ">Data</a>" not in page and "show=cosine%2Ccs%2Ctesting%2Cts" in page
     # A data column the list is sorted by is still shown, so the order is never unexplained.
     assert "Assets ▲" in Board(render_board(study, sort="assets", order="asc")).headings
@@ -185,3 +186,31 @@ def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
     assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
     assert 'title="Newey–West 95% interval of the rank IC"' in page
     assert "Signal" in render_board(study, sort="cs_ci")
+
+
+def test_board_names_a_declared_primary_test_and_the_comparisons(panel, config, tmp_path):
+    study = Study(tmp_path)
+    study.declare("momentum", horizon=3, test="cs")
+    trial = study.evaluate(*panel, config, signal="momentum")
+    study.evaluate(*panel, config, signal="carry")
+    record = next(row for row in study.to_dict(3)["trials"] if row["id"] == trial.id)
+
+    page = render_board(study, horizon=3, show="cs,testing")
+    assert "2 trials saved in 2 families · 1 primary test declared" in page
+    assert Board(page).headings[-4:] == ["Trials", "Comparisons", "Primary p", "Sample"]
+    start = page.index("Details of momentum")
+    row = page[start : page.index('class="more"', start)]
+    assert ">primary: cross-sectional</span>" in row
+    # The primary cell says what it was multiplied by: 1 trial, so it is the p-value itself.
+    title = 'title="The family&#39;s declared primary test: p × 1 trial">'
+    assert row.count(title) == 1
+    assert record["adjusted_p"] == record["cs_p"] == record["primary_adjusted_p"]
+    # 1 trial x 2 horizons x 3 tests.
+    assert '<td class="number subtle">6</td>' in row
+    details = page[start:]
+    assert "<dt>Primary test</dt><dd>cross-sectional rank IC at 3 bars, declared " in details
+    assert "<dt>Primary test</dt><dd>none declared</dd>" in page
+
+    elsewhere = render_board(study, horizon=1)
+    assert ">primary: cross-sectional</span>" not in elsewhere
+    assert "Lowest adjusted p" in elsewhere and "p × trials" not in elsewhere

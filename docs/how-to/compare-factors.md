@@ -66,7 +66,9 @@ One call to `evaluate` cannot know how many alternatives you tried. Run the cand
   `holdout_start`. Fix the model and parameter choices before the holdout; compute each holdout
   score using information available at its own timestamp.
 - Apply a multiple-testing correction, such as the study's `adjusted_p` (Bonferroni: p times the
-  number of candidates), or report the number of candidates beside the best result.
+  number of comparisons, which counts every candidate, horizon and test), or report the number of
+  comparisons beside the best result. If you know in advance which horizon and test will decide,
+  declare them before the first candidate, as the [study guide](run-a-study.md) shows.
 - Prefer parameters whose neighbours also work. An isolated peak deserves more scrutiny than a broad range of similar results.
 - Overlapping labels are handled by the HAC estimate **within** one evaluation. They do not
   make different horizons independent evidence.

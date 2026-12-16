@@ -22,26 +22,78 @@ t-statistic cutoff of 3.
 ## What the study adjustment means
 
 A study counts every saved evaluation with the same family name, across parameter variants and
-both in-sample and holdout evaluations. Repeating a variant creates another trial. The board
-adjusts each displayed p-value $p$ using
+both in-sample and holdout evaluations. Repeating a variant creates another trial. A trial offers
+more than one p-value, though: one for each of its horizons and each of the three tests (the
+cross-sectional rank IC, the time-series rank IC and the time-series cosine IC). A researcher who
+reads them all and reports the best has made all of those comparisons, and in practice trials are
+ranked at whichever horizon looks best. So the board counts them. For a trial with $H$ horizons
+in a family of $m$ trials, it adjusts each displayed p-value $p$ using
 
 $$
-p_{\mathrm{adjusted}}=\min(1,mp),
+p_{\mathrm{adjusted}}=\min(1,c\,p),\qquad c=3Hm,
 $$
 
-where $m$ is the recorded family trial count. This is the single-step Bonferroni rule described
-by [Harvey, Liu and Zhu (2016, §3.4.1)][hlz]. For a fixed family of $m$ hypotheses with valid
-individual p-values, the union bound gives
+where $c$ is the board's `comparisons` column. This is the single-step Bonferroni rule described
+by [Harvey, Liu and Zhu (2016, §3.4.1)][hlz], and earlier by [Dunn (1961)][dunn], applied to the
+family's cells, each a trial, a horizon and a test. A cell $j$ is claimed when
+$p_j\leq\alpha/c_j$, and the union bound gives
 
 $$
-\Pr(\text{at least one false rejection})
-\leq \sum_{j\in\mathcal H_0}\Pr(p_j\leq\alpha/m)
-\leq |\mathcal H_0|\,\alpha/m\leq\alpha,
+\Pr(\text{at least one false claim})
+\leq \sum_{j\in\mathcal H_0}\Pr(p_j\leq\alpha/c_j)
+\leq \alpha\sum_{j}\frac{1}{c_j}=\alpha\sum_{i=1}^{m}\frac{3H_i}{3H_im}=\alpha,
 $$
 
-where $\mathcal H_0$ is the set of true nulls and $\alpha$ is the chosen family-wise error level.
-No independence between tests is required. For example, a p-value of 0.003 becomes 0.06 after
-20 trials. Correlated variants can make the rule conservative, but do not justify ignoring trials.
+where $\mathcal H_0$ is the set of true nulls, $\alpha$ is the chosen family-wise error level and
+trial $i$ has $H_i$ horizons. No independence between tests is required, and trials with
+different numbers of horizons each get an equal share of $\alpha$. For example, in a family of 20
+trials that each evaluate one horizon, a p-value of 0.003 becomes 0.18. Correlated variants,
+neighbouring horizons and related tests make the rule conservative, but do not justify ignoring
+them.
+
+### A primary test chosen in advance
+
+The count is large because nothing was chosen before the results were seen. A researcher who
+commits to one horizon and one test before a family's first trial, its primary test
+(`Study.declare`), does not choose that cell by looking: each trial offers one primary p-value, and
+the family $m$. The board multiplies the primary p-value by $m$ alone, so in the example above
+0.003 becomes 0.06.
+
+The other cells stay open, but they cannot also have a share of $\alpha$ of their own. If each
+primary cell were tested at $\alpha/m$ and each other cell at $\alpha/(3H_im)$ besides, the bound
+would add up to as much as $(2-1/(3H))\alpha$ for trials of $H$ horizons: a researcher whose
+primary test failed could still claim the best of the rest. Instead, each trial's share
+$\alpha/m$ goes to its primary test first, and the trial's other cells use it only once the
+primary test is rejected. This is a fixed-sequence, or gatekeeping, rule, a simple case of the
+graphical procedures of [Bretz et al. (2009)][bretz]. For the other cells of a trial whose primary
+p-value is $p_0$, the board shows
+
+$$
+p_{\mathrm{adjusted}}=\max\bigl(\min(1,m\,p_0),\,\min(1,c\,p)\bigr).
+$$
+
+A false claim on another cell of trial $i$ needs its primary test rejected too. If that primary
+null is true, a false claim was made on it already; if it is false, the trial's other cells are
+tested at $\alpha/(3H_im)$ each. Either way the union bound gives
+
+$$
+\Pr(\text{at least one false claim})
+\leq \sum_{i:\,\text{primary null}}\frac{\alpha}{m}
++\sum_{i:\,\text{primary not null}}\frac{(3H_i-1)\,\alpha}{3H_im}
+\leq\alpha.
+$$
+
+Declaring has a price: another cell of a trial whose primary test failed cannot be claimed,
+however small its p-value, and a trial whose primary p-value is missing has no adjusted p-value at
+all. A researcher who wants to keep every cell open on equal terms should not declare. The
+declaration must come before the family's first trial, and every trial of the family must
+evaluate its horizon, so that the choice is made without results and every trial has a primary
+p-value. A declaration is never replaced; a new choice needs a new family.
+
+The test suite checks the claim by simulation: families of four trials and 24 cells, whose
+p-values are independent or correlated, are read at every horizon, and the share of families with
+at least one false claim stays below the binomial bound for a rate of 0.05, with or without a
+declaration. The same experiment finds the ungated rule's error rate near 0.09.
 
 The adjustment does not estimate the probability that a signal is false. It also does not repair
 miscalibrated input p-values, optimistic effect estimates or selection of the family after seeing
@@ -50,11 +102,10 @@ not construct simultaneous or selection-adjusted intervals.
 
 ### What the count leaves out
 
-The board applies the trial count separately to the cross-sectional rank, time-series rank and
-time-series cosine p-values. It does not expand the count for choosing among these metrics,
-horizons, asset subsets or date ranges. If a fixed search compares all three metrics over $H$
-horizons in $m$ trials, there are up to $3Hm$ tests to include in a corresponding Bonferroni
-family. The board's `p × trials` covers only the $m$ multiplier.
+The comparisons cover the horizons and the three tests that each saved trial evaluated. A choice
+among asset subsets, date ranges, targets or other options counts only as far as each option was
+evaluated as a trial of the family; options compared outside the study are not counted. The count
+includes all three tests even where a trial could not compute one, which errs on the safe side.
 
 Variants run outside the study are invisible. So are abandoned ideas that influenced the final
 design without becoming saved evaluations. A family name groups records; it does not discover
@@ -128,6 +179,13 @@ value; [the documentation home page](../index.md#what-alphatonic-does) explains 
 - Harvey, C. R., Liu, Y. and Zhu, H. (2016). [… and the Cross-Section of Expected Returns][hlz].
   *The Review of Financial Studies*, 29(1), 5–68. Multiple-testing families, Bonferroni and the
   consequences of unobserved tests in factor research.
+- Dunn, O. J. (1961). [Multiple Comparisons Among Means][dunn]. *Journal of the American
+  Statistical Association*, 56(293), 52–64. The Bonferroni inequality as a multiple-comparison
+  method.
+- Bretz, F., Maurer, W., Brannath, W. and Posch, M. (2009). [A graphical approach to sequentially
+  rejective multiple test procedures][bretz]. *Statistics in Medicine*, 28(4), 586–604. Passing a
+  hypothesis's share of the error level on once it is rejected, which includes fixed-sequence and
+  gatekeeping rules.
 - Dwork, C., Feldman, V., Hardt, M., Pitassi, T., Reingold, O. and Roth, A. (2015).
   [Generalization in Adaptive Data Analysis and Holdout Reuse][dwork]. arXiv:1506.02629.
   Adaptive reuse and protected holdout mechanisms; these are not implemented by `Study`.
@@ -136,5 +194,7 @@ value; [the documentation home page](../index.md#what-alphatonic-does) explains 
 
 [cawley]: https://jmlr.org/papers/v11/cawley10a.html
 [hlz]: https://people.duke.edu/~charvey/Research/Published_Papers/P118_and_the_cross.PDF
+[dunn]: https://doi.org/10.1080/01621459.1961.10482090
+[bretz]: https://doi.org/10.1002/sim.3495
 [dwork]: https://arxiv.org/abs/1506.02629
 [asa]: https://www.amstat.org/asa/files/pdfs/p-valuestatement.pdf

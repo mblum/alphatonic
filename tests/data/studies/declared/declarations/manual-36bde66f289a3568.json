@@ -1,0 +1,8 @@
+{
+  "format_version": 1,
+  "family": "manual",
+  "horizon": 5,
+  "test": "ts",
+  "declared_at": "2023-12-31T00:00:00Z",
+  "unknown_extra": "allowed"
+}

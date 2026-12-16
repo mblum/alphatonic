@@ -25,7 +25,7 @@ across assets and time is clearly defined. Portfolio performance measures fall o
 [scope of the evaluator](../index.md#what-alphatonic-does).
 
 The report omits p-values. A study board shows them: the cross-sectional, time-series and cosine
-groups each give a p-value beside its adjustment for the recorded trial count. The underlying
+groups each give a p-value beside its adjustment for the family's comparisons. The underlying
 result tables retain the inference statistics.
 
 ## Comparing trials
@@ -51,8 +51,10 @@ decisions need, and defer the rest. The costs are a click for the interval, the 
 t-statistic, and a click for the parameters. Trials of one signal therefore look alike until a row
 is opened, where the parameters that differ between them, the ones a comparison needs, are bold.
 
-The overview keeps the trial count and each `p × trials` beside its estimate, so the default view
-cannot be read without the number of alternatives tried. A trial that was not evaluated at the
+The overview keeps each adjusted p-value beside its estimate, with the trial count and the
+comparisons it was adjusted for, so the default view cannot be read without the number of
+alternatives tried. A declared primary test is a tag beside the signal's name on the rows at its
+horizon, because it is the one cell of a row that was not chosen by looking. A trial that was not evaluated at the
 chosen horizon is counted above the table and left out, because a row of dashes says nothing at
 that horizon; it still counts in its family, and one link lists it. The horizon becomes a menu
 beyond six choices, since a segmented control that wraps is no longer read at a glance, and the

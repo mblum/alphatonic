@@ -1,10 +1,12 @@
 """Keep every evaluation of a research question as a trial, and count the trials.
 
 A p-value means what it says only for a test chosen in advance. Evaluate twenty variants of an
-idea and the best one looks significant by chance. A [`Study`][alphatonic.Study] keeps each
-evaluation it runs as a trial in one directory, counts the trials of each family of signals, and
-reports every cross-sectional p-value next to that count. It also keeps a holdout period away from
-in-sample evaluations and counts each look at it.
+idea and the best one looks significant by chance; so does the best of several horizons and tests
+of one variant. A [`Study`][alphatonic.Study] keeps each evaluation it runs as a trial in one
+directory, counts the trials of each family of signals, and adjusts every p-value for the
+comparisons that the family's trials offer. A family can declare its primary test, one horizon and
+one test, before its first trial. It also keeps a holdout period away from in-sample evaluations
+and counts each look at it.
 
 Each trial is a directory `<study>/<id>/`:
 
@@ -16,13 +18,18 @@ Each trial is a directory `<study>/<id>/`:
 and the study ignores it. A tearsheet can be as large as the compressed tables, so by default none
 is stored: [`Study.render_tearsheet`][alphatonic.Study.render_tearsheet] and the server draw it
 from the tables when it is asked for.
+
+Each declaration is a file `<study>/declarations/<family>-<hash>.json`, named after the family and
+a hash of its name. It appears whole or not at all, and is never replaced.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections import Counter
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, cast
@@ -30,12 +37,19 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PositiveInt,
+    ValidationError,
+    model_validator,
+)
 
 from alphatonic.config import EvaluationConfig, _utc
 from alphatonic.evaluation import Evaluation, evaluate
-from alphatonic.export import FORMAT_VERSION as JSON_FORMAT_VERSION
-from alphatonic.export import jsonable
+from alphatonic.export import STUDY_FORMAT_VERSION, jsonable
 from alphatonic.inputs import utc_index
 from alphatonic.persistence import METADATA
 from alphatonic.progress import ProgressFactory, silent
@@ -54,6 +68,23 @@ IDENTIFIER: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 FORMAT_VERSION: Final = 1
 """Version of the record layout this module writes and reads."""
+
+DECLARATIONS: Final = "declarations"
+"""Name of the directory holding the study's declarations, one file per family."""
+
+DECLARATION_FORMAT_VERSION: Final = 1
+"""Version of the declaration layout this module writes and reads."""
+
+TESTS: Final = {
+    "cs": "cross-sectional rank IC",
+    "ts": "time-series rank IC",
+    "ts_cosine": "time-series cosine IC",
+}
+"""The tests whose p-values the board adjusts, by the prefix of their p-value column (`cs_p`,
+`ts_p`, `ts_cosine_p`), with what each tests. A family's primary test is one of these names."""
+
+Test = Literal["cs", "ts", "ts_cosine"]
+"""Name of one of the board's tests; see `TESTS`."""
 
 BOARD_COLUMNS: Final = (
     "created_at",
@@ -80,6 +111,9 @@ BOARD_COLUMNS: Final = (
     "ts_cosine_adjusted_p",
     "ts_timing",
     "trials",
+    "comparisons",
+    "primary",
+    "primary_adjusted_p",
     "holdout_uses",
     "note",
 )
@@ -97,6 +131,7 @@ DESCENDING: Final = frozenset(
         "ts_cosine_t",
         "ts_timing",
         "trials",
+        "comparisons",
     }
 )
 """Board columns that sort largest first unless asked otherwise; all others sort smallest first."""
@@ -116,11 +151,21 @@ _STATISTICS: Final = {
 """Board columns read from the metrics, by the metric name at a horizon."""
 
 _ADJUSTED: Final = {
-    "adjusted_p": "cs_p",
-    "ts_adjusted_p": "ts_p",
-    "ts_cosine_adjusted_p": "ts_cosine_p",
+    "adjusted_p": "cs",
+    "ts_adjusted_p": "ts",
+    "ts_cosine_adjusted_p": "ts_cosine",
 }
-"""Board columns that scale a p-value by the trials of its family, by the column of the p-value."""
+"""Board columns that adjust a p-value for its family's comparisons, by the test whose p-value
+(`<test>_p`) they adjust."""
+
+_MULTIPLE_TESTING: Final = (
+    "trials",
+    "comparisons",
+    "primary",
+    "primary_adjusted_p",
+    "holdout_uses",
+)
+"""Board columns that count a trial's family and say how its p-values were adjusted."""
 
 _INTERVALS: Final = {
     "cs_ci": "cs.h{horizon}.spearman.ci95",
@@ -222,6 +267,40 @@ class Trial(BaseModel):
         return data
 
 
+class Declaration(BaseModel):
+    """A family's primary test: one horizon and one test, chosen before the family's first trial.
+
+    [`Study.board`][alphatonic.Study.board] multiplies the p-value of this test at this horizon
+    by the family's trial count alone, and every other p-value of a trial by the family's
+    comparisons, never below the trial's adjusted primary p-value. Fields this version does not
+    know are ignored when a declaration is read; a declaration of another `format_version` is
+    unreadable.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    format_version: Literal[1] = DECLARATION_FORMAT_VERSION
+    """Version of the declaration layout."""
+
+    family: str = Field(min_length=1)
+    """The family whose trials the declaration covers."""
+
+    horizon: PositiveInt
+    """Horizon of the primary test, in bars. Every trial of the family evaluates it."""
+
+    test: Test
+    """The primary test: `cs`, `ts` or `ts_cosine`, the board's p-value columns `cs_p`, `ts_p` and
+    `ts_cosine_p`."""
+
+    declared_at: datetime
+    """When the declaration was made, in UTC."""
+
+    def describe(self) -> str:
+        """Say what was declared, such as `cross-sectional rank IC at 5 bars`."""
+        bars = "bar" if self.horizon == 1 else "bars"
+        return f"{TESTS[self.test]} at {self.horizon} {bars}"
+
+
 class Study:
     """Keep every evaluation of a research question as a trial in one directory.
 
@@ -229,7 +308,9 @@ class Study:
     [`alphatonic.evaluate`][alphatonic.evaluate]: the study saves each result, refuses windows
     that cross the holdout boundary, and counts trials per family. Read the trials back with
     [`trials`][alphatonic.Study.trials] and compare them with [`board`][alphatonic.Study.board].
-    Delete nothing from the directory: the trial count is what keeps the p-values honest.
+    To test one horizon and one test as chosen in advance, [`declare`][alphatonic.Study.declare]
+    it before the family's first trial. Delete nothing from the directory: the trial count is what
+    keeps the p-values honest.
 
     Args:
         directory: Where the trials are kept. It is created by the first evaluation.
@@ -304,6 +385,83 @@ class Study:
             raise HoldoutError(f"the window [{first}, {last}) is empty")
         return first, last
 
+    def declare(self, family: str, *, horizon: int, test: Test) -> Declaration:
+        """Declare a family's primary test, one horizon and one test, before its first trial.
+
+        A trial offers one p-value per horizon and test, and a researcher who reads them all
+        and reports the best has made that many comparisons. [`board`][alphatonic.Study.board]
+        therefore multiplies each p-value by the family's comparisons, its trials times the
+        trial's horizons times the three tests. A declared test is chosen before any result is
+        seen, so its p-value is multiplied by the trials alone; each other p-value of a trial is
+        multiplied by the comparisons and never adjusted below the trial's adjusted primary
+        p-value. Every later trial of the family must evaluate `horizon`.
+
+        The declaration is saved in the study's directory and is never replaced. Declaring the
+        same test again returns the saved declaration; declaring another one raises.
+
+        Args:
+            family: The family, as [`evaluate`][alphatonic.Study.evaluate] names it: the signal's
+                name unless the trials give a `family`.
+            horizon: Horizon of the primary test, in bars.
+            test: The primary test: `cs` (cross-sectional rank IC), `ts` (time-series rank IC)
+                or `ts_cosine` (time-series cosine IC), the tests of the board's columns `cs_p`,
+                `ts_p` and `ts_cosine_p`.
+
+        Returns:
+            The declaration, as saved.
+
+        Raises:
+            ValueError: If `family` is empty, `horizon` is not a positive integer, `test` names
+                no test, the family already has trials, the family declared another test, or
+                its saved declaration cannot be read.
+
+        Examples:
+            ```python
+            from alphatonic import Study
+
+            study = Study("declared-study")
+            declaration = study.declare("momentum", horizon=5, test="cs")
+            print(declaration.describe())  # cross-sectional rank IC at 5 bars
+            ```
+        """
+        declaration = Declaration(
+            family=family, horizon=horizon, test=test, declared_at=datetime.now(UTC)
+        )
+        path = self.directory / DECLARATIONS / _declaration_name(family)
+        try:
+            saved = self._declaration(path)
+        except ValueError as error:
+            raise ValueError(
+                f"{error}; it is never replaced, so family {family!r} cannot be declared again"
+            ) from error
+        if saved is not None:
+            return _same(saved, declaration)
+        count = sum(trial.family == family for trial in self.trials())
+        if count:
+            raise ValueError(
+                f"family {family!r} already has {count} trial{'' if count == 1 else 's'}, so a "
+                f"primary test declared now would not be chosen in advance; declare it for a new "
+                f"family before that family's first trial"
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(f"{path.name}.{uuid4().hex}.partial")
+        partial.write_text(declaration.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        try:
+            _publish(partial, path)
+        except FileExistsError:  # Declared by another process since the check above.
+            return _same(cast(Declaration, self._declaration(path)), declaration)
+        finally:
+            partial.unlink(missing_ok=True)
+        return declaration
+
+    def declarations(self) -> dict[str, Declaration]:
+        """Return the declared primary test of each family that has one, by family.
+
+        See `unreadable` for declarations that cannot be read; their families count as
+        undeclared.
+        """
+        return self._read_declarations()[0]
+
     def evaluate(
         self,
         factor: pd.DataFrame | pd.Series,
@@ -335,7 +493,9 @@ class Study:
             signal: Name of the signal, used in the identifier and the tearsheet's title.
             summary: One line saying what the signal bets on.
             family: Name to count the trial under; default: `signal`. Give variants of one idea
-                under different names a common family so that they are counted together.
+                under different names a common family so that they are counted together. If the
+                family has [declared][alphatonic.Study.declare] a primary test, `horizons` must
+                include its horizon.
             parameters: The signal's parameters, recorded and shown under the title.
             holdout: Evaluate the holdout period. Each such evaluation is counted.
             context: Labelled facts to record and show, such as `{"Returns": "net of funding"}`.
@@ -354,7 +514,8 @@ class Study:
         Raises:
             HoldoutError: If the window crosses the holdout boundary.
             TypeError: If an input has the wrong type, or both `config` and options are given.
-            ValueError: If an input, an option or a context key is invalid.
+            ValueError: If an input, an option or a context key is invalid, or the family has
+                declared a primary test at a horizon that `horizons` lacks.
         """
         if config is not None and options:
             raise TypeError("pass either a config or keyword options, not both")
@@ -362,6 +523,14 @@ class Study:
         clashes = sorted(set(context or {}) & {"id", *BOARD_COLUMNS})
         if clashes:
             raise ValueError(f"context keys {clashes} are board columns; rename them")
+        declared = self.declarations().get(family or signal)
+        if declared is not None and declared.horizon not in config.horizons:
+            raise ValueError(
+                f"family {declared.family!r} declared its primary test as the "
+                f"{declared.describe()}, so every trial of it evaluates a horizon of "
+                f"{declared.horizon}; add {declared.horizon} to horizons "
+                f"{list(config.horizons)}, or evaluate the signal under another family"
+            )
         start, end = self.window(config.start, config.end, holdout=holdout)
         data_end = _data_end(prices)
         if data_end is not None:
@@ -404,7 +573,8 @@ class Study:
         result.save(directory / TABLES)
         if report:
             count = 1 + sum(item.family == trial.family for item in self.trials())
-            result.tearsheet(directory / TEARSHEET, **self._tearsheet(trial, count, None))
+            options = self._tearsheet(trial, count, None, declared)
+            result.tearsheet(directory / TEARSHEET, **options)
         partial = directory / f"{RECORD}.partial"
         partial.write_text(trial.model_dump_json(indent=2) + "\n", encoding="utf-8")
         partial.replace(directory / RECORD)
@@ -415,8 +585,13 @@ class Study:
         return self._scan()[0]
 
     def unreadable(self) -> list[Path]:
-        """Return the records that exist but cannot be read, such as a truncated file."""
-        return self._scan()[1]
+        """Return the records and declarations that exist but cannot be read.
+
+        A record can be truncated, or a file can be of a format this version does not read. A
+        declaration that cannot be read, or whose file is not named after its family, leaves its
+        family undeclared.
+        """
+        return self._scan()[1] + self._read_declarations()[1]
 
     def trial(self, identifier: str) -> Trial:
         """Return the record of one finished trial.
@@ -444,11 +619,11 @@ class Study:
         """Return the tearsheet of one finished trial as a page of HTML, drawn from its tables.
 
         The page shows the study's name, the trial's context and note, and its family's count of
-        trials now, the count [`board`][alphatonic.Study.board] multiplies the p-values by, with
-        this trial's place in it ("5 of momentum; this one was number 2"). The page that
-        `evaluate(report=True)` writes cannot know later trials, so it gives the count when the
-        trial ran instead ("2 of momentum when it ran, this one included"). Nothing is
-        recomputed.
+        trials now, the count [`board`][alphatonic.Study.board] adjusts the p-values for, with
+        this trial's place in it ("5 of momentum; this one was number 2"), and the family's
+        declared primary test, if it has one. The page that `evaluate(report=True)` writes cannot
+        know later trials, so it gives the count when the trial ran instead ("2 of momentum when
+        it ran, this one included"). Nothing is recomputed.
 
         Raises:
             UnknownTrialError: If the identifier is malformed or no finished trial has it.
@@ -461,7 +636,8 @@ class Study:
         # Trials are never deleted, so those of the family created up to this one are the trials
         # that were counted when it ran.
         place = sum((item.created_at, item.id) <= (trial.created_at, trial.id) for item in family)
-        options = self._tearsheet(trial, place, len(family))
+        declared = self.declarations().get(trial.family)
+        options = self._tearsheet(trial, place, len(family), declared)
         return self.evaluation(identifier).render_tearsheet(**options)
 
     def _has_tables(self, identifier: str) -> bool:
@@ -476,11 +652,25 @@ class Study:
     ) -> pd.DataFrame:
         """Return one row per trial with its headline statistics at one horizon, newest first.
 
-        Trials are counted per family, across all parameters and both samples. `adjusted_p`,
-        `ts_adjusted_p` and `ts_cosine_adjusted_p` are the p-values `cs_p`, `ts_p` and
-        `ts_cosine_p` times that count, at most 1: Bonferroni's correction over the family, for
-        each p-value on its own. The count is a lower bound on the alternatives tried, because
-        variants run outside the study, or abandoned before evaluation, are not in it.
+        Trials are counted per family, across all parameters and both samples (`trials`). Each
+        trial offers a p-value for each of its horizons and each of the three tests (`cs_p`,
+        `ts_p` and `ts_cosine_p`), so a family offers `comparisons`: its trials times the trial's
+        horizons times 3. `adjusted_p`, `ts_adjusted_p` and `ts_cosine_adjusted_p` adjust the
+        three p-values for them, at most 1:
+
+        - In a family without a [declared][alphatonic.Study.declare] primary test, each p-value
+          is multiplied by `comparisons`.
+        - In a declared family, the primary test at the primary horizon is multiplied by
+          `trials` alone; `primary` names it on the rows at that horizon, and
+          `primary_adjusted_p` gives it at every horizon. Each other p-value of the trial is
+          multiplied by `comparisons` and is never below `primary_adjusted_p`, so it can be
+          small only when the primary test's is.
+
+        A researcher who reads every adjusted p-value of a family and keeps those at or below a
+        level α then wrongly keeps at least one with probability at most α, whatever the
+        dependence between the p-values (Bonferroni's inequality). The count is a lower bound on
+        the alternatives tried, because variants run outside the study, or abandoned before
+        evaluation, are not in it.
 
         Args:
             horizon: Horizon of the statistics, in bars; default: the smallest horizon of any
@@ -492,12 +682,14 @@ class Study:
 
         Returns:
             A table indexed by trial identifier with the columns in `BOARD_COLUMNS`, then one
-            column per context key. Statistics a trial lacks at the horizon are `NaN`.
+            column per context key. Statistics a trial lacks at the horizon are `NaN`, and so
+            are the adjusted p-values of a declared family's trial that lacks its primary
+            p-value.
 
         Raises:
             ValueError: If `sort` names no sortable column. The message lists them.
         """
-        return self._board(self.trials(), horizon, sort, descending)
+        return self._board(self.trials(), horizon, sort, descending, self.declarations())
 
     def to_dict(
         self,
@@ -516,7 +708,9 @@ class Study:
         `ts_cosine_ci_lower` and `ts_cosine_ci_upper`. Each is `None` when the trial has no
         inference at the horizon, and the time-series ones when the bootstrap was off. Missing
         statistics are `None`, timestamps are ISO 8601 strings in UTC, and
-        `json.dumps(..., allow_nan=False)` succeeds. The results reference describes
+        `json.dumps(..., allow_nan=False)` succeeds. `families` gives each family's count of
+        trials and of holdout evaluations, and its declared primary test or `None`; a family that
+        has declared one has an entry before its first trial. The results reference describes
         the layout.
 
         Args:
@@ -533,19 +727,32 @@ class Study:
             ValueError: If `sort` names no sortable column. The message lists them.
         """
         trials, unreadable = self._scan()
+        declarations, undeclared = self._read_declarations()
         horizons = sorted({h for trial in trials for h in trial.horizons})
         if horizon is None:
             horizon = horizons[0] if horizons else None
         sort = sort or "created_at"
         descending = sort in DESCENDING if descending is None else descending
-        board = self._board(trials, horizon, sort, descending)
+        board = self._board(trials, horizon, sort, descending, declarations)
         records = {trial.id: trial for trial in trials}
-        families: dict[str, dict[str, int]] = {}
+        families: dict[str, dict[str, Any]] = {}
+        # A declared family is listed before its first trial, after the families with trials.
+        for name in [*(trial.family for trial in trials), *sorted(declarations)]:
+            declared = declarations.get(name)
+            families.setdefault(
+                name,
+                {
+                    "trials": 0,
+                    "holdout_uses": 0,
+                    "primary": None
+                    if declared is None
+                    else declared.model_dump(include={"horizon", "test", "declared_at"}),
+                },
+            )
         for trial in trials:
-            counts = families.setdefault(trial.family, {"trials": 0, "holdout_uses": 0})
-            counts["trials"] += 1
-            counts["holdout_uses"] += trial.sample == "holdout"
-        keys = list(dict.fromkeys(key for trial in trials for key in trial.context))
+            families[trial.family]["trials"] += 1
+            families[trial.family]["holdout_uses"] += trial.sample == "holdout"
+        keys = _context_keys(trials)
         rows = []
         for identifier, row in board.iterrows():
             trial = records[str(identifier)]
@@ -575,8 +782,7 @@ class Study:
                     "bar_seconds": trial.bar_seconds,
                     **{column: row[column] for column in (*_STATISTICS, *_ADJUSTED)},
                     **interval,
-                    "trials": row["trials"],
-                    "holdout_uses": row["holdout_uses"],
+                    **{column: row[column] for column in _MULTIPLE_TESTING},
                     "context": trial.context,
                     "files": {
                         "record": f"{trial.id}/{RECORD}",
@@ -586,7 +792,7 @@ class Study:
             )
         document = {
             "format": "alphatonic.study",
-            "format_version": JSON_FORMAT_VERSION,
+            "format_version": STUDY_FORMAT_VERSION,
             "name": self.name,
             "holdout_start": self.holdout_start,
             "horizon": horizon,
@@ -596,16 +802,19 @@ class Study:
             "context_keys": keys,
             "families": families,
             "trials": rows,
-            "unreadable": [path.relative_to(self.directory).as_posix() for path in unreadable],
+            "unreadable": [
+                path.relative_to(self.directory).as_posix() for path in unreadable + undeclared
+            ],
         }
         return cast(dict[str, Any], jsonable(document))
 
+    @staticmethod
     def _board(
-        self,
         trials: list[Trial],
         horizon: int | None,
         sort: str | None,
         descending: bool | None,
+        declarations: Mapping[str, Declaration],
     ) -> pd.DataFrame:
         if horizon is None:
             horizon = min((h for trial in trials for h in trial.horizons), default=1)
@@ -620,6 +829,9 @@ class Study:
             }
             rows.append(
                 {
+                    # The caller's context comes first, so that a key named like a board column,
+                    # which only records older than the column can have, never replaces it.
+                    **trial.context,
                     "id": trial.id,
                     "created_at": trial.created_at,
                     "signal": trial.signal,
@@ -632,19 +844,20 @@ class Study:
                     "bar": bar,
                     "horizon": horizon,
                     **statistics,
-                    **{
-                        column: float(np.minimum(1.0, statistics[p] * counts[trial.family]))
-                        for column, p in _ADJUSTED.items()
-                    },
-                    "trials": counts[trial.family],
+                    **_adjusted(
+                        trial,
+                        statistics,
+                        horizon,
+                        counts[trial.family],
+                        declarations.get(trial.family),
+                    ),
                     "holdout_uses": holdout[trial.family],
                     "note": trial.note,
-                    **trial.context,
                 }
             )
-        keys = list(dict.fromkeys(key for trial in trials for key in trial.context))
+        keys = _context_keys(trials)
         board = pd.DataFrame(rows, columns=["id", *BOARD_COLUMNS, *keys]).set_index("id")
-        numbers = [*_STATISTICS, *_ADJUSTED]
+        numbers = [*_STATISTICS, *_ADJUSTED, "primary_adjusted_p"]
         board[numbers] = board[numbers].astype(float)
         board["assets"] = board["assets"].astype("Int64")
         if sort is None:
@@ -667,14 +880,58 @@ class Study:
         trials.sort(key=lambda trial: trial.created_at, reverse=True)
         return trials, unreadable
 
-    def _tearsheet(self, trial: Trial, place: int, total: int | None) -> dict[str, Any]:
-        """Options of a trial's tearsheet: `place` in its family, of `total` now (None: unknown)."""
+    def _read_declarations(self) -> tuple[dict[str, Declaration], list[Path]]:
+        """The declarations by family, and the files in their directory that cannot be read."""
+        found: dict[str, Declaration] = {}
+        unreadable: list[Path] = []
+        for path in sorted((self.directory / DECLARATIONS).glob("*.json")):
+            try:
+                declaration = self._declaration(path)
+            except ValueError:
+                unreadable.append(path)
+            else:
+                if declaration is not None:
+                    found[declaration.family] = declaration
+        return found, unreadable
+
+    @staticmethod
+    def _declaration(path: Path) -> Declaration | None:
+        """Read the declaration in `path`, or `None` if there is no file.
+
+        Raises:
+            ValueError: If the file cannot be read, or is not named after the family it
+                declares, which a file copied or written by hand can be.
+        """
+        try:
+            declaration = Declaration.model_validate_json(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        # Invalid text, JSON or fields, or another format_version.
+        except (OSError, ValueError) as error:
+            raise ValueError(f"the declaration {path} cannot be read: {error}") from error
+        if path.name != _declaration_name(declaration.family):
+            raise ValueError(
+                f"the declaration {path} declares family {declaration.family!r}, whose "
+                f"declaration would be named {_declaration_name(declaration.family)}"
+            )
+        return declaration
+
+    def _tearsheet(
+        self, trial: Trial, place: int, total: int | None, declared: Declaration | None
+    ) -> dict[str, Any]:
+        """Options of a trial's tearsheet.
+
+        `place` is the trial's place in its family, of `total` trials now (`None`: unknown), and
+        `declared` the family's declaration.
+        """
         if total is None:
             trials = f"{place} of {trial.family} when it ran, this one included"
         elif total == place:
             trials = f"{total} of {trial.family}, this one included"
         else:
             trials = f"{total} of {trial.family}; this one was number {place}"
+        if declared is not None:
+            trials += f"; primary test declared in advance: {declared.describe()}"
         parameters = ", ".join(f"{name}={value}" for name, value in trial.parameters.items())
         context = {
             "Signal": f"{trial.signal}: {trial.summary}" if trial.summary else trial.signal,
@@ -705,6 +962,97 @@ def _slug(name: str) -> str:
     """Turn a signal's name into the part of an identifier that names it."""
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-._")
     return slug or "signal"
+
+
+def _adjusted(
+    trial: Trial,
+    statistics: dict[str, float],
+    horizon: int,
+    trials: int,
+    declared: Declaration | None,
+) -> dict[str, Any]:
+    """The board's multiple-testing columns of one trial at `horizon`.
+
+    `trials` is the count of the trial's family and `declared` its declaration. Each p-value is
+    multiplied by the family's comparisons, except the declared primary test at its horizon,
+    which is multiplied by `trials`; the others of a declared family's trial are never below the
+    adjusted primary p-value. Every result is at most 1, and `NaN` where a p-value it needs is.
+    """
+    comparisons = trials * len(trial.horizons) * len(TESTS)
+    primary = None
+    gate = np.nan
+    if declared is not None:
+        name = _STATISTICS[f"{declared.test}_p"].format(horizon=declared.horizon)
+        gate = float(np.minimum(1.0, trial.metrics.get(name, np.nan) * trials))
+        primary = declared.test if declared.horizon == horizon else None
+    columns: dict[str, Any] = {}
+    for column, test in _ADJUSTED.items():
+        p = statistics[f"{test}_p"]
+        if test == primary:
+            columns[column] = float(np.minimum(1.0, p * trials))
+        elif declared is not None:
+            # The trial's budget goes to its primary test first, and to the others only once
+            # that test is rejected: the gate keeps the family's error rate at the level.
+            columns[column] = float(np.maximum(gate, np.minimum(1.0, p * comparisons)))
+        else:
+            columns[column] = float(np.minimum(1.0, p * comparisons))
+    return {
+        **columns,
+        "trials": trials,
+        "comparisons": comparisons,
+        "primary": primary,
+        "primary_adjusted_p": gate,
+    }
+
+
+def _context_keys(trials: list[Trial]) -> list[str]:
+    """The context keys of the trials in order of appearance, but for those named like a column.
+
+    A record written before a board column was added can have a context key of its name.
+    """
+    keys = dict.fromkeys(key for trial in trials for key in trial.context)
+    return [key for key in keys if key not in {"id", *BOARD_COLUMNS}]
+
+
+def _declaration_name(family: str) -> str:
+    """The name of a family's declaration file: its name made safe, and a hash of the name.
+
+    The hash tells apart names that differ only in characters a file name cannot hold, or in
+    case, which some file systems ignore.
+    """
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", family)[:48].strip("-._") or "family"
+    return f"{slug}-{hashlib.sha256(family.encode('utf-8')).hexdigest()[:16]}.json"
+
+
+def _same(saved: Declaration, asked: Declaration) -> Declaration:
+    """Return the saved declaration if it declares what was asked; otherwise raise."""
+    if (saved.horizon, saved.test) == (asked.horizon, asked.test):
+        return saved
+    raise ValueError(
+        f"family {saved.family!r} already declared its primary test as the "
+        f"{saved.describe()} on {saved.declared_at:%Y-%m-%d %H:%M} UTC; a declaration is never "
+        f"replaced, so declare the {asked.describe()} for a new family"
+    )
+
+
+def _publish(partial: Path, path: Path) -> None:
+    """Give the file `partial` the name `path`, unless a file has that name.
+
+    A hard link makes the file appear whole, and fails if the name is taken, on every platform.
+    On a file system without hard links, the name is checked first, which a declaration made at
+    the same moment by another process could slip past.
+
+    Raises:
+        FileExistsError: If a file is called `path`.
+    """
+    try:
+        os.link(partial, path)
+    except FileExistsError:
+        raise
+    except OSError:  # The file system has no hard links.
+        if path.exists():
+            raise FileExistsError(path) from None
+        partial.replace(path)
 
 
 def _assets_line(assets: list[str], shown: int = 20) -> str:
@@ -747,12 +1095,16 @@ def _version() -> str:
 
 __all__ = [
     "BOARD_COLUMNS",
+    "DECLARATIONS",
     "DESCENDING",
     "RECORD",
     "TABLES",
     "TEARSHEET",
+    "TESTS",
+    "Declaration",
     "HoldoutError",
     "Study",
+    "Test",
     "Trial",
     "UnknownTrialError",
 ]

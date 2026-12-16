@@ -63,3 +63,16 @@ def test_cli_reports_unreadable_records(tmp_path, capsys):
     (bad / "record.json").write_text("{")
     assert main(["list", str(tmp_path)]) == 0
     assert "1 records could not be read" in capsys.readouterr().out
+
+
+def test_cli_lists_comparisons_and_the_declared_primary_test(panel, config, tmp_path, capsys):
+    study = Study(tmp_path)
+    study.declare("declared", horizon=3, test="ts")
+    declared = study.evaluate(*panel, config, signal="declared")
+    other = study.evaluate(*panel, config, signal="other")
+    assert main(["list", str(tmp_path), "--horizon", "3"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].split()[-2:] == ["comparisons", "primary"]
+    # One trial of two horizons and three tests: 6 comparisons in each family.
+    assert next(line for line in lines if declared.id in line).split()[-2:] == ["6", "ts"]
+    assert next(line for line in lines if other.id in line).split()[-2:] == ["6", "–"]

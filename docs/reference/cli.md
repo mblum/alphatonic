@@ -17,12 +17,13 @@ alphatonic list DIRECTORY [--horizon N] [--sort COLUMN] [--ascending | --descend
 | `--ascending`, `--descending` | Override the sort direction. Default direction depends on the column; see below. Missing values come last. |
 | `--limit N` | Maximum rows to print; default 20. |
 
-`created_at`, `assets`, `cs_ic`, `cs_z`, `ts_ic`, `ts_t`, `ts_cosine`, `ts_cosine_t`, `ts_timing` and
-`trials` sort descending by default. Other sortable columns use ascending order. `parameters` cannot be used as a
+`created_at`, `assets`, `cs_ic`, `cs_z`, `ts_ic`, `ts_t`, `ts_cosine`, `ts_cosine_t`, `ts_timing`,
+`trials` and `comparisons` sort descending by default. Other sortable columns use ascending order. `parameters` cannot be used as a
 sort column. With no `--sort`, trials appear newest first.
 
 The output includes signal, sample, cross-sectional IC and z-statistic, adjusted p-value,
-time-series IC and t-statistic, and family trial count. Unavailable values appear as a dash. Records that cannot be
+time-series IC and t-statistic, family trial count, comparisons, and the declared primary test on
+rows at its horizon. Unavailable values appear as a dash. Records and declarations that cannot be
 read are reported after the table.
 
 ## Serve a study
