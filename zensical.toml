@@ -100,6 +100,8 @@ merge_init_into_class = true
 show_bases = true
 show_source = false
 docstring_options.ignore_init_summary = true
+# A Returns section is one description, so its wrapped lines are not separate return values.
+docstring_options.returns_multiple_items = false
 inventories = [
   "https://docs.python.org/3/objects.inv",
   "https://docs.pydantic.dev/latest/objects.inv",
