@@ -433,6 +433,56 @@ def monthly_statistics(series: pd.Series, minimum: int) -> dict:
     }
 
 
+def full_period_tests(
+    factor: pd.DataFrame,
+    labels: dict[int, pd.DataFrame],
+    config: EvaluationConfig,
+    grid: pd.DatetimeIndex,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+) -> pd.DataFrame:
+    """Return the mean full-period IC over eligible assets and its t-test, without windows.
+
+    The rows are those that `evaluate_time_series` computes for its summary, with the same
+    eligibility rules, the label ends of `config.delay` and the same `hac_tests`, but without the
+    monthly and rolling windows and without the bootstrap, which dominate its cost.
+
+    Args:
+        factor: Scores. Rows missing from `grid` are treated as missing scores.
+        labels: Targets by horizon.
+        config: Evaluation options; `delay` decides where each label ends.
+        grid: The bars of the evaluation window, in time order.
+        start: Inclusive start of the window.
+        end: Exclusive end of the window.
+
+    Returns:
+        One row per horizon and method with `horizon`, `method`, `n_assets`, `total_assets`,
+        `mean` and the `hac_*` columns of the summary.
+    """
+    x = factor.reindex(grid)
+    rows = []
+    for horizon, target in labels.items():
+        y = target.reindex(index=grid, columns=x.columns)
+        ends = label_endpoints(grid, horizon + config.delay)
+        assets = _table([window_arrays(WindowData.of(x, y, ends), config, horizon, start, end)])
+        mature = np.asarray(ends < end)
+        _, tests = hac_tests(x.loc[mature], y.loc[mature], assets, horizon)
+        for method in TS_METHODS:
+            group = assets.loc[assets.method == method]
+            valid = group.ic.dropna()
+            rows.append(
+                {
+                    "horizon": horizon,
+                    "method": method,
+                    "n_assets": len(valid),
+                    "total_assets": len(group),
+                    "mean": float(valid.mean()),
+                    **tests[method],
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 def evaluate_time_series(
     factor: pd.DataFrame,
     labels: dict[int, pd.DataFrame],

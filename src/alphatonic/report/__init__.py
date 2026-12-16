@@ -14,6 +14,7 @@ import pandas as pd
 from alphatonic.config import EvaluationConfig, ReportOptions
 from alphatonic.report.figures import (
     Spec,
+    bar_count,
     coverage_figures,
     horizon_label,
     method_figures,
@@ -56,6 +57,13 @@ PERSISTENCE_METRICS = {
     "sign_change_fraction": "Sign-change fraction",
     "zero_transition_fraction": "Zero-transition fraction",
 }
+PROFILE_GROUPS = (
+    ("cs", "spearman", "Cross-sectional rank IC", "hac_z", "z", "timestamps"),
+    ("ts", "spearman", "Time-series rank IC", "hac_t", "t", "assets"),
+    ("ts", "cosine", "Time-series cosine", "hac_t", "t", "assets"),
+)
+"""The means of the delay profile in the tearsheet: analysis, method, heading, the column of its
+test statistic, that statistic's symbol, and what the mean averages over."""
 
 Row = Mapping[Hashable, Any]
 
@@ -510,6 +518,7 @@ def render_tearsheet(
             horizons=horizons,
             cosine=cosine,
             persistence=_persistence(evaluation),
+            delay_profile=_delay_profile(evaluation),
             ts_options=config.time_series,
             diagnostics={
                 name: html(fig, name) for name, fig in coverage_figures(periods, bar).items()
@@ -525,6 +534,47 @@ def render_tearsheet(
             generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
     )
+
+
+def _delay_profile(evaluation: Evaluation) -> dict[str, Any] | None:
+    """Arrange the stored delay profile as delays by horizon columns, one group per mean."""
+    profile = evaluation.delay_profile
+    if profile is None or profile.empty:
+        return None
+    evaluated = evaluation.config.delay
+    horizons = sorted(evaluation.config.horizons)
+    delays = sorted(profile.delay.unique().tolist())
+    groups = []
+    for analysis, method, label, column, symbol, unit in PROFILE_GROUPS:
+        selected = profile.loc[(profile.analysis == analysis) & (profile.method == method)]
+        if selected.empty:
+            continue
+        stored = {(row["delay"], row["horizon"]): row for row in selected.to_dict("records")}
+        rows = []
+        for delay in delays:
+            cells = []
+            for horizon in horizons:
+                row = stored.get((delay, horizon))
+                if row is None:
+                    cells.append({"value": "—"})
+                    continue
+                statistic, count = row.get(column), row["n_valid"]
+                test = f"{symbol} {statistic:.2f}" if _finite(statistic) else f"{symbol} —"
+                cells.append(
+                    {
+                        "value": _number(row.get("mean")),
+                        "detail": f"{test} · {int(count):,} {unit}" if _finite(count) else test,
+                        "emphasis": delay == evaluated,
+                    }
+                )
+            suffix = " · evaluated" if delay == evaluated else ""
+            rows.append({"label": f"Delay {bar_count(delay)}{suffix}", "cells": cells})
+        groups.append({"label": label, "rows": rows})
+    return {
+        "label": "Delay profile",
+        "horizons": [horizon_label(h, evaluation.bar) for h in horizons],
+        "groups": groups,
+    }
 
 
 def _persistence(evaluation: Evaluation) -> dict[str, Any] | None:

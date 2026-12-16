@@ -76,6 +76,22 @@ def test_tearsheet_shows_family_count_now_and_written_page_the_count_then(panel,
     assert "1 of idea when it ran, this one included" in written
 
 
+def test_delay_profile_is_part_of_one_trial_not_further_trials(panel, config, tmp_path):
+    s = Study(tmp_path)
+    plain = s.evaluate(*panel, config, signal="idea")
+    profiled = s.evaluate(
+        *panel, config.model_copy(update={"delay_profile": (1, 2)}), signal="idea"
+    )
+    # Two evaluations are two trials, whatever delays the second one also reports.
+    assert s.board().trials.tolist() == [2, 2]
+    assert profiled.delay == plain.delay == 0 and profiled.metrics == plain.metrics
+    loaded = s.evaluation(profiled.id)
+    assert loaded.config.delay_profile == (1, 2)
+    assert sorted(loaded.delay_profile.delay.unique()) == [0, 1, 2]
+    assert s.evaluation(plain.id).delay_profile is None
+    assert 'id="delay-profile"' in s.render_tearsheet(profiled.id)
+
+
 @pytest.mark.parametrize("identifier", ["../x", "%2e%2e", "unknown", "/etc/passwd", "a/b", ""])
 def test_unknown_and_unsafe_identifiers_refused(tmp_path, identifier):
     with pytest.raises(UnknownTrialError):

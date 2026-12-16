@@ -119,3 +119,26 @@ def ewc(values, dof):
             for c in range(k)
         ]
     )
+
+
+def products(x, y, method):
+    """Each row's share of the correlation of one column pair: `u * v` of the standardised pairs.
+
+    Pairs are standardised with population moments, on their average ranks for `spearman`, and
+    about zero for `cosine`. A row without a pair contributes zero.
+    """
+    rows = [i for i in range(len(x)) if np.isfinite(x[i]) and np.isfinite(y[i])]
+    a, b = [float(x[i]) for i in rows], [float(y[i]) for i in rows]
+    if method == "spearman":
+        a, b = ranks(a), ranks(b)
+
+    def standard(values):
+        centre = 0.0 if method == "cosine" else fsum(values) / len(values)
+        centred = [v - centre for v in values]
+        scale = sqrt(fsum(v * v for v in centred) / len(centred))
+        return [v / scale for v in centred]
+
+    result = [0.0] * len(x)
+    for i, u, v in zip(rows, standard(a), standard(b), strict=True):
+        result[i] = u * v
+    return result

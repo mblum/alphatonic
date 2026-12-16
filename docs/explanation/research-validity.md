@@ -61,6 +61,12 @@ design without becoming saved evaluations. A family name groups records; it does
 which signals test the same research question. Grouping only unsuccessful trials separately would
 understate the search behind the selected result.
 
+A [delay profile](methodology.md#delay-profile) is not in the count either, and need not be: it
+reports one evaluation at other delays as a check of its timing, and the trial's statistics stay
+those at its own delay. It becomes part of the search once it changes the delay. Choosing a delay
+because its IC looked best, or keeping delay 0 because the later delays looked worse, is a
+selection among the delays compared; evaluate the chosen delay as a new trial so that the study counts it.
+
 An adaptive search creates a further problem: each new hypothesis can depend on earlier results
 from the same data. Multiplying by the number of recorded trials does not, by itself, establish
 the individual p-values' validity under that selection process. A complete trial log makes the
