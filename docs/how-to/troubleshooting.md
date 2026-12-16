@@ -44,8 +44,9 @@ path crosses it.
 | `valid` | The IC was computed. |
 | `partial_window` | The UTC month or rolling window is not fully inside the evaluation period. |
 | `short_window` | The window holds fewer than `min_horizons × horizon` bars. Lower `min_horizons` or use longer windows. |
+| `short_listing` | The asset is listed, from its first price to its last, for fewer than `min_horizons × horizon` of the window's bars: it listed late, stopped trading early, or has no prices in the window. |
 | `insufficient_pairs` | Fewer than `min_pairs` finite pairs after boundary exclusions. The default of 100 is high for daily bars and for monthly windows; see [configure an evaluation](configure-evaluation.md). |
-| `low_coverage` | Fewer than `min_coverage` of the window's bars have a finite pair. |
+| `low_coverage` | Fewer than `min_coverage` of the asset's expected bars have a finite pair: its prices or scores have gaps while it is listed. |
 | `constant_signal` / `constant_returns` | No variation in that asset's sample (Spearman and Pearson). The cosine accepts a constant score. |
 | `zero_signal` / `zero_returns` | Every score, or every target, is zero (cosine). |
 

@@ -2,7 +2,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphatonic.time_series import bootstrap_intervals, hac_tests, monthly_statistics, window_table
+from alphatonic.time_series import (
+    Listing,
+    bootstrap_intervals,
+    hac_tests,
+    monthly_statistics,
+    window_table,
+)
 from tests.support.assertions import same_numbers
 from tests.support.oracles import correlation, ewc
 
@@ -70,6 +76,115 @@ def test_window_status_precedence(
     )
     assert set(table.status) == {reason}
     assert table.ic.isna().all()
+
+
+@pytest.mark.parametrize(
+    "delay,expected,pairs,excluded",
+    [
+        # Twenty rows, horizon 2: a label from row t needs prices t + delay to t + delay + 2.
+        # With delay 0 rows 0-17 end inside the window. "listed" (first price at row 6) can
+        # label rows 6-17; "delisted" (last price at row 11) rows 0-9; "gap" every row, but its
+        # targets are missing at rows 3-5; "never" has no price and no row.
+        (0, [12, 10, 18, 0], [12, 10, 15, 0], 2),
+        # With delay 1 rows 0-16 end inside. "listed" can label rows 5-16 but has no score
+        # before its first price; "delisted" can label rows 0-8.
+        (1, [12, 9, 17, 0], [11, 9, 14, 0], 3),
+    ],
+    ids=["delay0", "delay1"],
+)
+def test_window_judges_each_asset_on_its_listed_bars(config, delay, expected, pairs, excluded):
+    index = pd.date_range("2024-01-01", periods=20, tz="UTC")
+    names = ["listed", "delisted", "gap", "never"]
+    rng = np.random.default_rng(5)
+    x = pd.DataFrame(rng.normal(size=(20, 4)), index=index, columns=names)
+    y = pd.DataFrame(rng.normal(size=(20, 4)), index=index, columns=names)
+    rows = np.arange(20)
+    x.loc[rows < 6, "listed"] = np.nan
+    y.loc[rows < 6 - delay, "listed"] = np.nan
+    x.loc[rows > 11, "delisted"] = np.nan
+    y.loc[rows > 9 - delay, "delisted"] = np.nan
+    y.iloc[3:6, 2] = np.nan
+    x["never"] = y["never"] = np.nan
+    listing = Listing(first=np.array([6, 0, 0, 20]), last=np.array([19, 11, 19, -1]))
+    endpoints = pd.DatetimeIndex([*index[2 + delay :], *[pd.NaT] * (2 + delay)])
+    options = config.time_series.model_copy(update={"min_coverage": 0.8})
+    table = window_table(
+        x,
+        y,
+        config.model_copy(update={"delay": delay, "time_series": options}),
+        2,
+        index[0],
+        index[-1] + pd.Timedelta(1, "D"),
+        endpoints,
+        listing=listing,
+    )
+    eligible = 18 - delay
+    for j, name in enumerate(names):
+        rows_of = table.loc[table.asset == name]
+        assert rows_of.n_expected.eq(expected[j]).all(), name
+        assert rows_of.n_pairs.eq(pairs[j]).all(), name
+        assert rows_of.boundary_excluded.eq(excluded).all()
+        if expected[j]:
+            assert rows_of.pair_coverage.eq(pairs[j] / expected[j]).all(), name
+        for row in rows_of.itertuples():
+            a = x[name].iloc[:eligible].to_numpy()
+            b = y[name].iloc[:eligible].to_numpy()
+            same_numbers([row.ic], [correlation(a, b, row.method) if j < 3 else np.nan])
+    # Each of the first three would fail 80% coverage of the 18 or 17 rows of the window.
+    assert table.loc[table.asset != "never", "status"].eq("valid").all()
+    never = table.loc[table.asset == "never"]
+    assert never.status.eq("short_listing").all()
+    assert never.pair_coverage.isna().all()
+
+
+@pytest.mark.parametrize(
+    "min_horizons,first,reason",
+    [
+        (100, 8, "short_window"),
+        (5, 8, "short_listing"),
+        (5, 6, "insufficient_pairs"),
+    ],
+)
+def test_short_listing_follows_window_length_and_precedes_pair_count(
+    panel, config, min_horizons, first, reason
+):
+    # Eleven rows lie in the window, enough for five horizons of one bar. Listed from row 8,
+    # an asset has three of them; from row 6, five.
+    x, y = (table.iloc[:12] for table in panel)
+    options = config.time_series.model_copy(update={"min_horizons": min_horizons, "min_pairs": 100})
+    listing = Listing(first=np.full(x.shape[1], first), last=np.full(x.shape[1], 11))
+    table = window_table(
+        x,
+        y,
+        config.model_copy(update={"time_series": options}),
+        1,
+        x.index[0],
+        x.index[-1],
+        x.index,
+        listing=listing,
+    )
+    assert set(table.status) == {reason}
+    assert table.ic.isna().all()
+
+
+def test_listing_reads_first_and_last_price_around_the_grid():
+    index = pd.date_range("2024-01-01", periods=10, tz="UTC")
+    priced = {
+        "throughout": range(10),
+        "outage": [0, 1, 2, 7, 8, 9],
+        "listed": range(6, 10),
+        "delisted": range(8),
+        "gone": range(3),
+        "never": [],
+    }
+    history = pd.DataFrame(np.nan, index=index, columns=list(priced))
+    for name, rows in priced.items():
+        history.iloc[list(rows), history.columns.get_loc(name)] = 100.0
+    listing = Listing.of(history, index[4:])
+    # Rows of the six-bar grid: a price before it counts as row 0, so the outage that covers
+    # the grid's first three rows is a gap, not a listing.
+    np.testing.assert_array_equal(listing.first, [0, 0, 2, 0, 0, 6])
+    np.testing.assert_array_equal(listing.last, [5, 5, 5, 3, -1, -1])
 
 
 def test_bootstrap_shared_circular_draws_match_explicit_resampling(panel, config):
@@ -177,6 +292,7 @@ def test_no_eligible_label_end_and_no_ewc_dof(panel, config):
     x, y = (table.iloc[:5] for table in panel)
     table = window_table(x, y, config, 1, x.index[0], x.index[-1], pd.DatetimeIndex([pd.NaT] * 5))
     assert table.n_expected.eq(0).all() and table.first_pair.isna().all()
+    assert table.pair_coverage.isna().all()
     assert table.status.eq("insufficient_pairs").all()
     _, aggregate = hac_tests(x, y, table, 100)
     assert all(v["hac_dof"] == 0 and np.isnan(v["hac_p_value"]) for v in aggregate.values())

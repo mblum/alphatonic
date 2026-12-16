@@ -247,8 +247,12 @@ The current [calibration suite][calibration] contains:
 | EWC null test | 2000 independent Gaussian series of length 128; 8 terms | The Gaussian mean case and its t reference distribution |
 | Expanded EWC test | 10000 Gaussian series of length 512; 16 terms; null and mean shift 0.3 | Rejection and power in that location model |
 | Expanded paired bootstrap | 2000 replications; 60 bars, two assets, common return shocks; independent scores; blocks of 3 and 200 draws | Coverage and availability of the equal-asset Spearman interval in that design; an upper noncoverage bound allowing 0.04 excess |
+| Partly listed assets, null | AR(1) scores with persistence 0.9 and Gaussian returns with a 30% common shock. Compact: 500 replications of 8 assets, 600 bars and horizon 3, three listed for part of the window. Expanded: 2000 replications of 10 assets, 2000 bars and horizon 5, six listed for part of it, four for 120 to 400 bars | Size of the universe test of each method when short histories count; an upper rejection bound allowing 0.03 excess; every asset eligible in every replication |
+| Partly listed assets, bootstrap | The compact design; 1000 replications; 200 draws | Noncoverage of the universe interval of each method; an upper bound allowing 0.04 excess |
+| Partly listed assets, edge | The expanded design; 2000 replications; an edge in the six partly listed assets only | Bias of the universe mean IC against the mean of the assets' population ICs, allowing 10% of it, the attenuation of a correlation from a short persistent sample |
 
-The last two experiments are marked `slow` and run with `--extended`. Binomial bounds account for
+The expanded experiments, and the bootstrap and edge experiments with partly listed assets, are
+marked `slow` and run with `--extended`. Binomial bounds account for
 Monte Carlo error; at a rejection probability of 0.05, 2000 replications have standard error
 $\sqrt{0.05(1-0.05)/2000}\approx0.0049$. The bootstrap's 200 draws per replication are not 200
 additional independent experiments.

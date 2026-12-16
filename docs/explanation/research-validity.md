@@ -102,7 +102,8 @@ record the decision rule before inspecting them.
 The complete pairs in an evaluation need not represent the intended universe. If missing returns
 concentrate around suspensions or distress, the measured association describes a selected sample.
 A universe that excludes delisted assets can similarly favour survivors. Pair coverage measures
-availability against the supplied price grid, not against a historical universe.
+availability on the supplied price grid while each asset is listed, from its first price to its
+last, not against a historical universe: an asset missing from the prices is not counted as missing.
 
 Keeping gaps on the grid preserves lag meaning; it does not correct selection caused by those
 gaps. Neither a dependence-aware standard error nor a trial-count adjustment repairs this
