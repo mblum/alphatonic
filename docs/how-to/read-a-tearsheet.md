@@ -26,6 +26,7 @@ instead. Supplied text is escaped and shown literally.
 Confirm the UTC evaluation window, horizons, delay and return targets at the top of the page. The
 window end is exclusive. Horizons count price rows; chart windows such as `"30D"` count calendar
 time. Context fields are facts supplied by the caller, not checks performed by the library.
+Open **Price data by asset** to see which assets have missing or stale prices.
 
 ## 2. Read the overview
 
@@ -61,6 +62,12 @@ Compare Spearman and Pearson in the metric table. Then open **Monthly mean IC** 
 to see whether the average hides changes in direction. The rolling line uses
 `ReportOptions.rolling_window` and `min_periods`; these affect display only.
 
+**Concentration in a few timestamps** shows how much of the mean rests on its best 1% of
+timestamps and its best month. **Rank IC by hour and weekday**, and **Rank IC by group** and
+**by regime** when the evaluation was given labels, split the mean into cells. They are
+descriptive: [check what an IC depends on](check-ic-robustness.md) explains how to read them
+without picking the best cell.
+
 ## 5. Inspect each asset over time
 
 Under **Time series**, select a horizon and open the asset, monthly and rolling diagnostics. The
@@ -76,6 +83,10 @@ Read cosine's **timing** and **static** components together. A positive cosine c
 average long position in a rising asset, without successful timing. The **long fraction** is the
 share of usable observations with positive scores. See [targets and
 scaling](../explanation/targets-and-scaling.md) for interpretation.
+
+**Concentration in a few bars** does for the time-series mean what the cross-sectional table does
+for timestamps: each bar contributes to the mean over assets, and the table shows how much the
+best 1% of bars and the best month contribute.
 
 ## 6. Inspect signal persistence
 

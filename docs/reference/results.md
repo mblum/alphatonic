@@ -122,6 +122,7 @@ String-valued columns (such as `bootstrap_status`) are omitted. Both analyses co
 available statistics.
 
 Persistence metrics use a separate naming scheme; see [signal persistence](#signal-persistence).
+The [diagnostic tables](#diagnostics) contribute no metrics.
 
 ## JSON documents
 
@@ -150,6 +151,7 @@ renaming, removing or reinterpreting one increments it.
 | `cross_section` | The tables `summary`, `periods` and `quantiles`. |
 | `time_series` | The tables `assets`, `monthly`, `rolling`, `summary` and `quantiles`, or null. |
 | `persistence` | The tables `periods`, `quantiles`, `assets` and `summary`, or null. |
+| `diagnostics` | The tables `concentration`, `calendar`, `groups`, `regimes` and `data_quality`, each null when the evaluation lacks it. |
 
 Nothing is recomputed, so the document holds what the tearsheet draws. Forward returns and
 volatilities are left out, as by `save`. The `rolling` table dominates its size, which grows with
@@ -186,11 +188,13 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, which adds the diagnostic tables; formats 1 to 5 remain readable and load without them: format 5 added the `hac_*` columns to the time-series `assets` and `summary` tables, which formats 1 to 4 load without, format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |
 | `ts_assets.csv.gz`, `ts_monthly.csv.gz`, `ts_rolling.csv.gz`, `ts_summary.csv.gz`, `ts_quantiles.csv.gz` | The time-series tables, always written for new evaluations. |
+| `ic_concentration.csv.gz`, `ic_calendar.csv.gz`, `data_quality.csv.gz` | `concentration`, `calendar` and `data_quality`, from format 6. |
+| `ic_groups.csv.gz`, `ic_regimes.csv.gz` | `groups` and `regimes`, from format 6 and only when the evaluation has them. Their labels are read back as the text that was written, so a label such as `NA` or `1` stays text. |
 
 Every table is gzip-compressed CSV. Formats 1 to 3 wrote the same tables as plain `.csv` files
 (`ic_summary.csv`, and so on); they load as before.
@@ -217,7 +221,7 @@ without `family` is counted under its `signal`.
 | `sample`, `holdout_start` | `in_sample` or `holdout`, and the study's holdout boundary at the time. |
 | `start`, `end`, `horizons`, `delay` | The evaluated window `[start, end)` (UTC), horizons and delay in bars. |
 | `assets`, `bar_seconds` | The assets of the price table, and the bar spacing (null if irregular). |
-| `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, including rows outside the evaluation window. It does not store the data. |
+| `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, including rows outside the evaluation window, and of `groups` and `regimes` when they were given (a trial without them keeps the fingerprint it would have had before they existed). It does not store the data. |
 | `versions` | alphatonic's version and any the caller added. |
 | `context`, `note` | Facts and a note supplied by the caller. |
 | `metrics` | The flat metrics above. |
@@ -230,6 +234,82 @@ Spearman IC, its t-statistic, its p-value, and that p-value times `trials`, at m
 `ts_cosine_t`, `ts_cosine_p` and `ts_cosine_adjusted_p` (the same for the cosine), `ts_timing` (the
 cosine's timing part), `trials` and `holdout_uses` (per family), `note`, and one column per context
 key.
+
+## Diagnostics
+
+Five descriptive tables of `Evaluation`, explained in [diagnostics of an
+IC](../explanation/diagnostics.md). They carry no test, p-value or interval. `concentration`,
+`calendar` and `data_quality` are computed for every evaluation; `groups` and `regimes` only when
+`evaluate` is given `groups` or `regimes`. All five are `None` for evaluations saved before
+format 6, and `result.diagnostics()` returns them by name.
+
+### `concentration`
+
+One row per analysis (`cs`, then `ts`) and horizon (ascending), for the Spearman IC.
+
+| Column | Contents |
+| --- | --- |
+| `analysis`, `horizon`, `method` | The row's keys; `method` is `spearman`. |
+| `n_periods` | Observations: valid timestamp ICs (`cs`), or bars where an eligible asset has a pair (`ts`). |
+| `n_top` | The top 1%: `n_periods // 100`, so 0 below 100 observations. |
+| `mean` | The mean IC: the mean of the timestamp ICs (`cs`), or the sum of the bars' contributions, which equals the mean time-series rank IC over eligible assets (`ts`). |
+| `mean_without_top` | `cs`: the mean of the other `n_periods − n_top` ICs. `ts`: `mean` minus the contributions of the top bars. `NaN` when `n_top` is 0. |
+| `top_share` | Sum of the `n_top` largest observations over the sum of all; `NaN` unless `top_status` is `valid`. |
+| `top_status` | `valid`, `too_few_periods` (below 100 observations), `nonpositive_total` (the sum is zero or negative), `no_valid_periods`, or (`ts`) `no_eligible_assets`. |
+| `n_months` | UTC calendar months with an observation. |
+| `best_month` | First day of the month with the largest sum (the earliest on ties), in UTC. |
+| `best_month_share` | That month's sum over the sum of all; `NaN` unless `month_status` is `valid`. |
+| `month_status` | `valid`, `nonpositive_total`, `no_valid_periods` or `no_eligible_assets`. |
+
+### `calendar`
+
+One row per horizon (ascending), dimension (`hour`, then `weekday`) and cell, for the
+cross-sectional Spearman IC. `hour` is listed for bars shorter than a day (by the median spacing),
+and a dimension only if the timestamps fall in at least two of its cells. A cell is listed only if
+it has a timestamp. An evaluation with neither dimension has an empty table.
+
+| Column | Contents |
+| --- | --- |
+| `horizon`, `method` | The row's keys; `method` is `spearman`. |
+| `dimension`, `value` | `hour` with the UTC hour of the timestamp, 0 to 23, or `weekday` with the UTC weekday, Monday 0 to Sunday 6. |
+| `total_periods`, `n_periods` | Timestamps in the cell, and those with a valid IC. |
+| `mean` | Mean IC of the cell's valid timestamps. |
+| `hac_se`, `hac_lags` | Newey–West standard error of `mean` with the main summary's lag count, on the IC series with the other timestamps left out but their positions kept. |
+| `status` | `valid`, `no_valid_periods`, `too_few_periods` (`n_periods` at most `hac_lags + 1`), `constant_ic` or `zero_se`. |
+
+### `regimes`
+
+One row per horizon (ascending) and regime (sorted as text): `horizon`, `method` (`spearman`),
+`regime`, then the columns of `calendar` from `total_periods` on. Timestamps without a label are
+in no regime.
+
+### `groups`
+
+One row per horizon (ascending), group (sorted as text) and method (`spearman`, then `pearson`).
+At each timestamp a group's IC uses the assets labelled with it, under the rules of `periods`.
+
+| Column | Contents |
+| --- | --- |
+| `horizon`, `group`, `method` | The row's keys. |
+| `total_periods`, `skipped_periods`, `n_periods` | Timestamps, those without a valid IC in the group, and those with one. |
+| `mean_pair_coverage`, `mean_n_pairs` | As in `summary`, for the group's assets. |
+| `hac_lags`, `mean`, `positive_fraction`, `std`, `ic_ir`, `hac_se` | As in `summary`, for the group's IC series; the lag count follows from the group's `n_periods`. There is no z-statistic, p-value or interval. |
+| `status` | `valid`, `too_few_periods`, `constant_ic` or `zero_se`; with no valid IC at all, the commonest status of the group's timestamps in `periods`, such as `insufficient_assets`. |
+
+### `data_quality`
+
+One row per asset of the price table, over the bars of the evaluation window.
+
+| Column | Contents |
+| --- | --- |
+| `asset` | The asset. |
+| `n_bars`, `n_priced` | Bars of the window, and those with a price. |
+| `missing_fraction` | `1 − n_priced / n_bars`. |
+| `stale_fraction` | Share of the priced bars after the first whose price equals the previous priced bar's, even across a gap. `NaN` below two priced bars. |
+| `longest_unchanged` | Most stale bars in a row; a gap neither ends nor extends the run. |
+| `longest_gap` | Most bars in a row without a price, between the first and the last priced bar. |
+| `first_priced`, `last_priced` | The first and last bar with a price (UTC). |
+| `status` | `valid`, `single_price` or `no_prices`; without prices the run lengths and dates are missing. |
 
 ## Signal persistence
 

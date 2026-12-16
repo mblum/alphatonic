@@ -12,6 +12,11 @@
   'method-cosine': 'explanation/methodology/#time-series-evaluation',
   'method-coverage': 'how-to/read-a-tearsheet/#3-check-coverage-before-comparing-results',
   'method-persistence': 'explanation/methodology/#signal-persistence',
+  'method-concentration': 'explanation/diagnostics/#concentration',
+  'method-calendar': 'explanation/diagnostics/#hours-and-weekdays',
+  'method-groups': 'explanation/diagnostics/#groups-of-assets',
+  'method-regimes': 'explanation/diagnostics/#regimes',
+  'method-data-quality': 'explanation/diagnostics/#price-data',
 } %}
 {% macro method(anchor, label='Documentation') -%}
 {%- if anchor in method_pages %}<a class="method-link" href="{{ docs }}{{ method_pages[anchor] }}">{{ label }}</a>{% endif -%}
@@ -75,6 +80,13 @@
         {% for label, value in context.items() %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
       </dl>
     </article>
+    {% if quality %}
+    {% call disclosure('price-data', 'Price data by asset') %}
+      {{ method('method-data-quality') }}
+      <p class="muted">Bars of the window with a price; the share without one; the share of priced bars whose price repeats the previous priced bar's (stale); and the longest runs of stale bars and of bars without a price between the first and last price. Assets with the most missing, then stale, prices come first{% if quality_assets > 200 %}; the first 200 of {{ quality_assets }} are shown{% endif %}.</p>
+      {{ region(quality, 'Price data by asset') }}
+    {% endcall %}
+    {% endif %}
   </section>
 
   <section id="at-a-glance" aria-labelledby="glance-title">
@@ -136,6 +148,31 @@
       {{ method('method-coverage') }}
       {{ region(diagnostics.statuses, 'Cross-sectional sample status', 'chart') }}
     {% endcall %}
+    {% if cs_concentration %}
+    {% call disclosure('cs-concentration', 'Concentration in a few timestamps') %}
+      {{ method('method-concentration') }}
+      <p class="muted">How much of the mean rank IC comes from its best 1% of timestamps and from its best UTC calendar month. A share near 100% means the mean hinges on those timestamps; a share is undefined when the sum of the ICs is not positive.</p>
+      {{ metrics_table(cs_concentration) }}
+    {% endcall %}
+    {% endif %}
+    {% if calendar %}
+    {% set cells = calendar.groups | sum(attribute='rows', start=[]) | length %}
+    {% call disclosure('cs-calendar', 'Rank IC by hour and weekday') %}
+      {{ method('method-calendar') }}
+      <p class="notice">Descriptive. With {{ cells }} cells per horizon, about one in twenty lies more than two standard errors from its true mean by chance, so a cell picked after looking is not evidence.</p>
+      <p class="muted">Beneath each mean: its standard error (SE), which allows for overlapping labels, and the timestamps with a valid IC of those in the cell.</p>
+      {{ metrics_table(calendar) }}
+    {% endcall %}
+    {% endif %}
+    {% for view, identifier, title, anchor in [(groups, 'cs-groups', 'Rank IC by group', 'method-groups'), (regimes, 'cs-regimes', 'Rank IC by regime', 'method-regimes')] %}
+    {% if view %}
+    {% call disclosure(identifier, title) %}
+      {{ method(anchor) }}
+      <p class="muted">Descriptive, from the labels passed to the evaluation. Beneath each mean: its standard error (SE) and the timestamps with a valid IC of those in the cell. The more cells you compare, the more of them look notable by chance.</p>
+      {{ metrics_table(view) }}
+    {% endcall %}
+    {% endif %}
+    {% endfor %}
   </section>
 
   <section id="time-series" aria-labelledby="ts-title">
@@ -207,6 +244,13 @@
       </div>
       {% endfor %}
     </div>
+    {% endif %}
+    {% if ts_concentration %}
+    {% call disclosure('ts-concentration', 'Concentration in a few bars') %}
+      {{ method('method-concentration') }}
+      <p class="muted">Each bar contributes to the mean rank IC over eligible assets; the contributions add up to it. How much of it comes from the best 1% of bars and from the best UTC calendar month.</p>
+      {{ metrics_table(ts_concentration) }}
+    {% endcall %}
     {% endif %}
     {% if cosine %}
     {% call disclosure('average-position', 'Cosine similarity by asset') %}

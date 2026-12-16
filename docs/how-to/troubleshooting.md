@@ -19,6 +19,12 @@ and, for intervals, its inference status.
 | `the factor has no finite scores` | Every score is `NaN` for the priced assets, usually a label mismatch. |
 | `the window is empty` / `prices have no rows in the window` | `start` and `end` exclude every bar. |
 | `pass either a config or keyword options, not both` | Use `evaluate(f, p, EvaluationConfig(...))` or `evaluate(f, p, horizons=...)`. |
+| `groups has no row for N of the M bars` / `regimes has no row for ...` | A DataFrame of groups or a Series of regimes needs a row for every bar of the window. Reindex it to the price table's index, with `method="ffill"` to repeat a label known at an earlier bar. |
+| `groups labels none of the priced assets` | The asset labels of `groups` do not match the price columns. |
+| `group labels must not be empty text` / `regime labels ...` | Use `None` or `NaN` for "no label"; empty text is refused because in a saved CSV file it looks like a missing value. |
+
+Diagnostic tables have statuses of their own, such as `nonpositive_total` and `too_few_periods`;
+[results and metrics](../reference/results.md#diagnostics) lists them.
 
 ## Unavailable cross-sectional IC
 

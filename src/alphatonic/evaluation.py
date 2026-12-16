@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -11,12 +12,23 @@ import pandas as pd
 
 from alphatonic.config import EvaluationConfig, ReportOptions
 from alphatonic.cross_section import cross_sectional_ic
+from alphatonic.diagnostics import (
+    bar_contributions,
+    calendar,
+    concentration,
+    data_quality,
+    group_table,
+    regime_table,
+)
 from alphatonic.export import FORMAT_VERSION, columns, jsonable
-from alphatonic.inputs import Panel, prepare
+from alphatonic.inputs import Panel, clean_groups, clean_regimes, prepare
 from alphatonic.progress import ProgressFactory, silent
 from alphatonic.returns import bar_volatility, forward_returns, scale_by_volatility
 from alphatonic.signal_persistence import PersistenceEvaluation, evaluate_persistence
 from alphatonic.time_series import TimeSeriesEvaluation, evaluate_time_series
+
+DIAGNOSTICS = ("concentration", "calendar", "groups", "regimes", "data_quality")
+"""Names of the diagnostic tables of an [`Evaluation`][alphatonic.Evaluation]."""
 
 
 @dataclass
@@ -61,6 +73,26 @@ class Evaluation:
 
     persistence: PersistenceEvaluation | None = None
     """Signal persistence tables; absent in evaluations saved before format 3."""
+
+    concentration: pd.DataFrame | None = None
+    """How much of each horizon's mean rank IC comes from the top 1% of bars and from the best
+    UTC month, cross-sectional and time-series. `None` in evaluations saved before format 6."""
+
+    calendar: pd.DataFrame | None = None
+    """Mean cross-sectional rank IC by UTC hour of day (for bars shorter than a day) and by UTC
+    weekday, with counts and a standard error. `None` in evaluations saved before format 6."""
+
+    groups: pd.DataFrame | None = None
+    """Cross-sectional IC within each group of assets, summarised per horizon and method. `None`
+    unless `evaluate` was given `groups`."""
+
+    regimes: pd.DataFrame | None = None
+    """Mean cross-sectional rank IC within each regime, with counts and a standard error. `None`
+    unless `evaluate` was given `regimes`."""
+
+    data_quality: pd.DataFrame | None = None
+    """Per asset: priced, missing and stale bars, the longest unchanged run and the longest gap.
+    `None` in evaluations saved before format 6."""
 
     def __repr__(self) -> str:
         """Describe the evaluation without printing its tables."""
@@ -143,7 +175,9 @@ class Evaluation:
             A dictionary with `format` (`"alphatonic.evaluation"`), `format_version`,
             `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, and the
             tables under `cross_section`, `time_series` and `persistence` (the last two `None`
-            when the evaluation lacks them).
+            when the evaluation lacks them), and `diagnostics`, which holds the tables
+            `concentration`, `calendar`, `groups`, `regimes` and `data_quality`, each `None`
+            when the evaluation lacks it.
         """
         from alphatonic import __version__
 
@@ -164,7 +198,18 @@ class Evaluation:
             ),
             "time_series": tables(None if self.time_series is None else self.time_series.tables()),
             "persistence": tables(None if self.persistence is None else self.persistence.tables()),
+            "diagnostics": {
+                name: None if table is None else columns(table)
+                for name, table in self.diagnostics().items()
+            },
         }
+
+    def diagnostics(self) -> dict[str, pd.DataFrame | None]:
+        """Return the diagnostic tables by name, `None` for those the evaluation lacks.
+
+        The names are `concentration`, `calendar`, `groups`, `regimes` and `data_quality`.
+        """
+        return {name: getattr(self, name) for name in DIAGNOSTICS}
 
     def save(self, directory: str | Path) -> Path:
         """Write the tables as gzip-compressed CSV files and the configuration as JSON.
@@ -251,6 +296,8 @@ def evaluate(
     prices: pd.DataFrame,
     config: EvaluationConfig | None = None,
     *,
+    groups: Mapping[Hashable, Any] | pd.Series | pd.DataFrame | None = None,
+    regimes: pd.Series | None = None,
     progress: ProgressFactory = silent,
     **options: Any,
 ) -> Evaluation:
@@ -267,12 +314,30 @@ def evaluate(
     Options come either as an [`EvaluationConfig`][alphatonic.EvaluationConfig] or as keyword
     arguments with the names of its fields, not both.
 
+    Besides the cross-sectional, time-series and persistence tables, the result has descriptive
+    diagnostics: how concentrated the mean IC is in a few bars and in one month, the rank IC by
+    UTC hour and weekday, and the quality of each asset's prices. `groups` and `regimes` add the
+    IC within groups of assets and within periods you label. None of them changes the other
+    tables.
+
     Args:
         factor: Scores, larger meaning a higher expected return. A DataFrame with one row per
             timestamp and one column per asset, or a Series indexed by `(timestamp, asset)`.
             `NaN` (and infinity) mean no score.
         prices: Prices with one row per bar and one column per asset.
         config: The evaluation options.
+        groups: Groups of assets, such as sectors or liquidity buckets, for the IC within each
+            group ([`Evaluation.groups`][alphatonic.Evaluation.groups]). A mapping or Series from
+            asset to label gives each asset one group; a DataFrame of labels with one row per bar
+            and one column per asset gives the group known at each bar, and needs a row for
+            every bar of the window. A missing label (`None` or `NaN`), or an asset the labels
+            leave out, puts the asset in no group at that bar; it still counts in the main IC.
+            Labels are compared as text.
+        regimes: A label per timestamp, such as a volatility regime you computed from data
+            available at that timestamp, for the mean IC within each regime
+            ([`Evaluation.regimes`][alphatonic.Evaluation.regimes]). A Series indexed by
+            timestamp with a row for every bar of the window; a missing label leaves the
+            timestamp out of every regime. Labels are compared as text.
         progress: A progress display; see `alphatonic.progress`. Silent by default.
         **options: Fields of `EvaluationConfig`, such as `horizons=[1, 5, 21]`.
 
@@ -281,7 +346,8 @@ def evaluate(
 
     Raises:
         TypeError: If an input has the wrong type or index.
-        ValueError: If an input is malformed or the options are invalid.
+        ValueError: If an input is malformed, `groups` or `regimes` leave out a bar of the window
+            or name no priced asset, or the options are invalid.
 
     Examples:
         ```python
@@ -293,11 +359,25 @@ def evaluate(
         horizons = result.summary.loc[result.summary.method == "spearman", "horizon"].tolist()
         print(horizons)  # [1, 5]
         ```
+
+        Groups of assets and regimes of time add the IC within each:
+
+        ```python
+        sectors = {asset: "even" if i % 2 == 0 else "odd" for i, asset in enumerate(prices)}
+        moves = (prices / prices.shift() - 1).abs().mean(axis=1)  # known at each bar
+        regime = (moves > moves.expanding().median()).map({True: "volatile", False: "calm"})
+        result = evaluate(factor, prices, horizons=[5], groups=sectors, regimes=regime)
+        print(result.groups.group.unique().tolist())  # ['even', 'odd']
+        print(result.regimes.regime.tolist())  # ['calm', 'volatile']
+        ```
     """
     if config is not None and options:
         raise TypeError("pass either a config or keyword options, not both")
     config = config or EvaluationConfig(**options)
     panel = prepare(factor, prices, config)
+    grid = cast(pd.DatetimeIndex, panel.factor.index)  # prepare validates the timestamp index.
+    group_labels = None if groups is None else clean_groups(groups, grid, panel.prices.columns)
+    regime_labels = None if regimes is None else clean_regimes(regimes, grid)
     labels = {
         horizon: forward_returns(panel.prices, horizon, config.delay) for horizon in config.horizons
     }
@@ -309,11 +389,13 @@ def evaluate(
         panel.factor,
         targets["time_series"],
         config,
-        cast(pd.DatetimeIndex, panel.factor.index),  # prepare validates the timestamp index.
+        grid,
         panel.start,
         panel.end,
         progress,
     )
+    steps = grid.to_series().diff().dropna()
+    intraday = bool(len(steps)) and steps.median() < pd.Timedelta(1, "D")
     return Evaluation(
         config=config,
         start=panel.start,
@@ -326,6 +408,21 @@ def evaluate(
         forward_returns=labels,
         volatility=volatility,
         persistence=evaluate_persistence(panel.factor, panel.prices, config),
+        concentration=concentration(
+            periods,
+            config.horizons,
+            bar_contributions(time_series, panel.factor, targets["time_series"], config, panel.end),
+        ),
+        calendar=calendar(periods, summary, config.horizons, hours=intraday),
+        groups=None
+        if group_labels is None
+        else group_table(
+            panel.factor, targets["cross_sectional"], panel.prices, group_labels, config
+        ),
+        regimes=None
+        if regime_labels is None
+        else regime_table(periods, summary, config.horizons, regime_labels),
+        data_quality=data_quality(panel.prices),
     )
 
 

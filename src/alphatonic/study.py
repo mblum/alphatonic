@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
+from collections.abc import Hashable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, cast
@@ -199,7 +200,8 @@ class Trial(BaseModel):
     """Spacing of the bars in seconds if regular, otherwise `None`."""
 
     data_fingerprint: str | None = None
-    """SHA-256 of the factor and price tables evaluated."""
+    """SHA-256 of the factor and price tables evaluated, and of the groups and regimes when they
+    were given."""
 
     versions: dict[str, str | None] = Field(default_factory=dict)
     """Versions of alphatonic and of whatever the caller names, such as its own code."""
@@ -319,6 +321,8 @@ class Study:
         versions: dict[str, str | None] | None = None,
         note: str | None = None,
         report: bool = False,
+        groups: Mapping[Hashable, Any] | pd.Series | pd.DataFrame | None = None,
+        regimes: pd.Series | None = None,
         progress: ProgressFactory = silent,
         **options: Any,
     ) -> Trial:
@@ -345,6 +349,11 @@ class Study:
             report: Also write the tearsheet into the trial's directory. By default it is not
                 stored, because it can be as large as the compressed tables; draw it from them with
                 [`render_tearsheet`][alphatonic.Study.render_tearsheet] or the server.
+            groups: Groups of assets for the IC within each group, as for
+                [`alphatonic.evaluate`][alphatonic.evaluate]. When given, they are part of the
+                trial's data fingerprint.
+            regimes: A label per timestamp for the IC within each regime, as for
+                `alphatonic.evaluate`. When given, they are part of the data fingerprint.
             progress: A progress display; see `alphatonic.progress`.
             **options: Fields of `EvaluationConfig`, instead of `config`.
 
@@ -373,7 +382,7 @@ class Study:
             if end is not None and end > data_end:
                 end = data_end
         config = config.model_copy(update={"start": start, "end": end})
-        result = evaluate(factor, prices, config, progress=progress)
+        result = evaluate(factor, prices, config, groups=groups, regimes=regimes, progress=progress)
 
         created = datetime.now(UTC)
         trial = Trial(
@@ -391,7 +400,7 @@ class Study:
             delay=config.delay,
             assets=_assets(result),
             bar_seconds=None if result.bar is None else result.bar.total_seconds(),
-            data_fingerprint=_fingerprint(factor, prices),
+            data_fingerprint=_fingerprint(factor, prices, groups, regimes),
             versions={"alphatonic": _version(), **(versions or {})},
             context=context or {},
             note=note,
@@ -729,10 +738,25 @@ def _assets(result: Evaluation) -> list[str]:
     return [str(asset) for asset in dict.fromkeys(result.time_series.assets["asset"])]
 
 
-def _fingerprint(factor: pd.DataFrame | pd.Series, prices: pd.DataFrame) -> str:
-    """Return a SHA-256 over the tables' values, indexes and column labels."""
+def _fingerprint(
+    factor: pd.DataFrame | pd.Series,
+    prices: pd.DataFrame,
+    groups: Mapping[Hashable, Any] | pd.Series | pd.DataFrame | None = None,
+    regimes: pd.Series | None = None,
+) -> str:
+    """Return a SHA-256 over the tables' values, indexes and column labels.
+
+    Groups and regimes enter only when they are given, so that a trial without them keeps the
+    fingerprint it had before they existed.
+    """
     digest = hashlib.sha256()
-    for table in (factor, prices):
+    tables: list[pd.DataFrame | pd.Series] = [factor, prices]
+    for name, labels in (("groups", groups), ("regimes", regimes)):
+        if labels is not None:
+            digest.update(name.encode())
+            is_table = isinstance(labels, pd.Series | pd.DataFrame)
+            tables.append(labels if is_table else pd.Series(dict(labels), dtype=object))
+    for table in tables:
         digest.update(pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes())
         if isinstance(table, pd.DataFrame):
             digest.update(np.asarray(table.columns, dtype=str).tobytes())

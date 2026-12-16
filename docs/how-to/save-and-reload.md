@@ -68,9 +68,10 @@ options existed, load with both targets set to `return`, which is what they were
 their time-series tables have no `cosine` rows. Older configurations with `mode` still load: the
 retired setting is ignored and tables are preserved without recomputing missing analyses. Older
 cross-sectional-only directories can therefore have `time_series=None`. Formats 1 and 2 have no
-persistence tables, so they load with `persistence=None`. Formats 1 to 3 wrote plain `.csv` files
-and still load; saving over such a directory replaces them with `.csv.gz` files. Current saves use
-format 5.
+persistence tables, so they load with `persistence=None`. Formats 1 to 5 have no diagnostic
+tables, so they load with `concentration`, `calendar`, `groups`, `regimes` and `data_quality` set
+to `None`. Formats 1 to 3 wrote plain `.csv` files and still load; saving over such a directory
+replaces them with `.csv.gz` files. Current saves use format 6.
 
 ## Keep experiments reproducible
 

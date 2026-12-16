@@ -185,3 +185,40 @@ def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
     assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
     assert 'title="Newey–West 95% interval of the rank IC"' in page
     assert "Signal" in render_board(study, sort="cs_ci")
+
+
+DIAGNOSTIC_SECTIONS = [
+    "price-data",
+    "cs-concentration",
+    "cs-calendar",
+    "cs-groups",
+    "cs-regimes",
+    "ts-concentration",
+]
+
+
+def test_diagnostic_sections_appear_only_with_something_to_show(panel, config):
+    from alphatonic import evaluate
+
+    factor, prices = panel
+    hours = pd.date_range("2024-01-01", periods=len(prices), freq="h", tz="UTC", name="timestamp")
+    hourly = (factor.set_axis(hours), prices.set_axis(hours))
+    groups = {asset: "<b>large</b>" if j < 3 else "small" for j, asset in enumerate(prices)}
+    regimes = pd.Series(["calm", "volatile"] * 50, index=hours)
+    page = evaluate(*hourly, config, groups=groups, regimes=regimes).render_tearsheet()
+    assert all(f'<details id="{name}"' in page for name in DIAGNOSTIC_SECTIONS)
+    assert "&lt;b&gt;large&lt;/b&gt;" in page and "<b>large</b>" not in page
+    # Hourly bars over four days and a few hours: 24 hours and 5 weekdays.
+    assert "With 29 cells per horizon" in page
+    assert ">03:00</th>" in page and ">Friday</th>" in page and ">Saturday</th>" not in page
+
+    plain = evaluate(*panel, config)
+    page = plain.render_tearsheet()
+    shown = [name for name in DIAGNOSTIC_SECTIONS if f'<details id="{name}"' in page]
+    assert shown == ["price-data", "cs-concentration", "cs-calendar", "ts-concentration"]
+    assert "Hour of the day" not in page and ">Monday</th>" in page
+
+    for name in ("concentration", "calendar", "data_quality"):
+        setattr(plain, name, None)
+    page = plain.render_tearsheet()
+    assert not [name for name in DIAGNOSTIC_SECTIONS if f'<details id="{name}"' in page]

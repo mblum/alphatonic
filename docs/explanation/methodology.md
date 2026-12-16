@@ -150,6 +150,11 @@ can establish about an investment strategy.
 [Signal persistence](signal-persistence.md) measures score changes independently of return labels.
 Its sampling rules and diagnostic definitions are maintained on that page.
 
+<span id="diagnostics"></span>
+[Diagnostics of an IC](diagnostics.md) describe whether a mean IC rests on a few bars, on hours or
+weekdays, on groups of assets or on regimes, and the quality of the prices behind it. They are
+descriptive and leave the tables above unchanged.
+
 ## References
 
 - Spearman, C. (1904). [The Proof and Measurement of Association between Two Things][spearman].

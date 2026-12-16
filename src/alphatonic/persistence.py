@@ -15,23 +15,37 @@ from alphatonic.signal_persistence import TABLES as PERSISTENCE_TABLES
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.time_series import TABLES, TimeSeriesEvaluation
 
-FORMAT_VERSION = 5
-"""Format 5 adds the t-tests to the time-series `assets` and `summary` tables, and format 4
-gzips the tables. Formats 1 to 4 remain readable: their time-series tables load without the
-t-test columns, and formats 1 to 3 wrote plain CSV."""
-READABLE_FORMATS = (1, 2, 3, 4, 5)
+FORMAT_VERSION = 6
+"""Format 6 adds the diagnostic tables, format 5 the t-tests of the time-series `assets` and
+`summary` tables, and format 4 gzips the tables. Formats 1 to 5 remain readable: they load
+without the diagnostics, formats 1 to 4 without the t-test columns, and formats 1 to 3 wrote
+plain CSV."""
+READABLE_FORMATS = (1, 2, 3, 4, 5, 6)
 METADATA = "evaluation.json"
 PERIODS = "ic_by_timestamp.csv"
 SUMMARY = "ic_summary.csv"
 MONTHLY = "ic_monthly.csv"
 QUANTILES = "cs_quantiles.csv"
+DIAGNOSTIC_FILES = {
+    "concentration": "ic_concentration.csv",
+    "calendar": "ic_calendar.csv",
+    "groups": "ic_groups.csv",
+    "regimes": "ic_regimes.csv",
+    "data_quality": "data_quality.csv",
+}
+"""The file of each diagnostic table, from format 6."""
 TIME_COLUMNS = {
     "periods": ["timestamp"],
     "quantiles": ["timestamp"],
     "assets": ["window_start", "window_end", "first_pair", "last_pair"],
     "monthly": ["window_start", "window_end", "first_pair", "last_pair"],
     "rolling": ["window_start", "window_end", "first_pair", "last_pair"],
+    "concentration": ["best_month"],
+    "data_quality": ["first_priced", "last_priced"],
 }
+LABEL_COLUMNS = {"groups": "group", "regimes": "regime"}
+"""Columns of labels, read as the text they were written as: a label such as `NA` or `1` stays
+text instead of becoming a missing value or a number."""
 
 
 class _CSVOptions(TypedDict, total=False):
@@ -89,6 +103,11 @@ def save(evaluation: Evaluation, directory: Path) -> Path:
         for name in PERSISTENCE_TABLES:
             for suffix in ("", ".gz"):
                 (directory / f"persistence_{name}.csv{suffix}").unlink(missing_ok=True)
+    for name, table in evaluation.diagnostics().items():
+        if table is not None:
+            _write(table, directory, DIAGNOSTIC_FILES[name])
+        else:
+            (directory / f"{DIAGNOSTIC_FILES[name]}.gz").unlink(missing_ok=True)
     metadata = {
         "format_version": FORMAT_VERSION,
         "alphatonic_version": _version(),
@@ -104,10 +123,15 @@ def save(evaluation: Evaluation, directory: Path) -> Path:
 
 
 def _read(directory: Path, name: str, key: str) -> pd.DataFrame:
-    table = pd.read_csv(_file(directory, name), **_CSV_OPTIONS)
+    path = _file(directory, name)
+    table = pd.read_csv(path, **_CSV_OPTIONS)
     for column in TIME_COLUMNS.get(key, []):
         if column in table:
             table[column] = pd.to_datetime(table[column], utc=True)
+    label = LABEL_COLUMNS.get(key)
+    if label in table:
+        text = pd.read_csv(path, usecols=[label], dtype=str, keep_default_na=False)
+        table[label] = text[label]
     return table
 
 
@@ -158,6 +182,10 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
                 for name in PERSISTENCE_TABLES
             }
         )
+    diagnostics = {
+        name: _read(directory, filename, name) if _file(directory, filename).is_file() else None
+        for name, filename in DIAGNOSTIC_FILES.items()
+    }
     return Evaluation(
         config=config,
         start=_window_bound(metadata.get("start"), config.start, periods.timestamp.min()),
@@ -170,6 +198,11 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
         quantiles=quantiles,
         time_series=time_series,
         persistence=persistence,
+        concentration=diagnostics["concentration"],
+        calendar=diagnostics["calendar"],
+        groups=diagnostics["groups"],
+        regimes=diagnostics["regimes"],
+        data_quality=diagnostics["data_quality"],
     )
 
 

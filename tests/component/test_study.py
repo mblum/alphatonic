@@ -134,6 +134,31 @@ def test_fingerprint_tracks_raw_values_index_and_labels(panel):
         assert _fingerprint(changed, p) != expected
 
 
+def test_groups_and_regimes_pass_through_and_enter_the_fingerprint_only_when_given(
+    panel, config, tmp_path
+):
+    x, p = panel
+    # Without groups or regimes the fingerprint is the one trials had before they existed.
+    expected = _fingerprint(x, p)
+    assert _fingerprint(x, p, None, None) == expected
+    groups = {asset: "a" if j < 3 else "b" for j, asset in enumerate(p)}
+    regimes = pd.Series(["calm", "volatile"] * 50, index=p.index)
+    with_groups = _fingerprint(x, p, groups)
+    assert len({expected, with_groups, _fingerprint(x, p, None, regimes)}) == 3
+    assert with_groups == _fingerprint(x, p, pd.Series(groups))
+    assert with_groups != _fingerprint(x, p, {**groups, p.columns[0]: "b"})
+    frame = pd.DataFrame("a", index=p.index, columns=p.columns)
+    assert _fingerprint(x, p, frame) != _fingerprint(x, p, frame.set_axis(p.columns[::-1], axis=1))
+
+    study = Study(tmp_path)
+    trial = study.evaluate(x, p, config, signal="s", groups=groups, regimes=regimes)
+    assert trial.data_fingerprint == _fingerprint(x, p, groups, regimes)
+    stored = study.evaluation(trial.id)
+    assert stored.groups.group.unique().tolist() == ["a", "b"]
+    assert stored.regimes.regime.unique().tolist() == ["calm", "volatile"]
+    assert study.evaluate(x, p, config, signal="s").data_fingerprint == expected
+
+
 def test_forced_identifier_collision_refuses_overwrite(panel, config, tmp_path, monkeypatch):
     from datetime import UTC, datetime
     from types import SimpleNamespace
