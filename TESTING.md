@@ -63,6 +63,7 @@ Import helpers from `tests.support`; tests must not import other test modules.
 | `persistence.py` | `component/test_persistence.py` (reads the files in `tests/data/`) |
 | `export.py` | `unit/test_export.py` |
 | `study.py` | `component/test_study.py`, `integration/test_study_workflow.py`, `acceptance/` |
+| `selection.py` | `unit/test_selection.py`, `statistical/test_selection_calibration.py` |
 | `report/figures.py`, `report/ts_figures.py` | `unit/report/` |
 | `report/` pages and templates | `component/test_report.py` |
 | `report/board.py` | `unit/report/test_board_values.py` |

@@ -11,6 +11,7 @@ from importlib.metadata import PackageNotFoundError, version
 from alphatonic.config import EvaluationConfig, PersistenceOptions, ReportOptions, TimeSeriesOptions
 from alphatonic.evaluation import Evaluation, evaluate
 from alphatonic.returns import bar_volatility, forward_returns
+from alphatonic.selection import BacktestOverfitting, RankStability
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.stats import summarize_ic
 from alphatonic.study import HoldoutError, Study, Trial, UnknownTrialError
@@ -22,11 +23,13 @@ except PackageNotFoundError:  # pragma: no cover - running from an unbuilt sourc
     __version__ = "0+unknown"
 
 __all__ = [
+    "BacktestOverfitting",
     "Evaluation",
     "EvaluationConfig",
     "HoldoutError",
     "PersistenceEvaluation",
     "PersistenceOptions",
+    "RankStability",
     "ReportOptions",
     "Study",
     "TimeSeriesEvaluation",

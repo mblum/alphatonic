@@ -42,6 +42,8 @@ $$
 where $\mathcal H_0$ is the set of true nulls and $\alpha$ is the chosen family-wise error level.
 No independence between tests is required. For example, a p-value of 0.003 becomes 0.06 after
 20 trials. Correlated variants can make the rule conservative, but do not justify ignoring trials.
+The [selection checks](selection-checks.md) measure how conservative, and whether the variant that
+looks best keeps its place on other parts of the sample.
 
 The adjustment does not estimate the probability that a signal is false. It also does not repair
 miscalibrated input p-values, optimistic effect estimates or selection of the family after seeing

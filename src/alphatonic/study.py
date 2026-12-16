@@ -39,6 +39,17 @@ from alphatonic.export import jsonable
 from alphatonic.inputs import utc_index
 from alphatonic.persistence import METADATA
 from alphatonic.progress import ProgressFactory, silent
+from alphatonic.selection import (
+    MIN_OVERLAP,
+    BacktestOverfitting,
+    RankStability,
+    Statistic,
+    _effective,
+    backtest_overfitting,
+    ic_correlation,
+    rank_stability,
+    read_ics,
+)
 
 RECORD: Final = "record.json"
 """Name of the record file in a trial's directory."""
@@ -599,6 +610,252 @@ class Study:
             "unreadable": [path.relative_to(self.directory).as_posix() for path in unreadable],
         }
         return cast(dict[str, Any], jsonable(document))
+
+    def ic_by_timestamp(
+        self,
+        horizon: int | None = None,
+        *,
+        family: str | None = None,
+        sample: Sample = "in_sample",
+    ) -> pd.DataFrame:
+        """Return each trial's cross-sectional rank IC at each timestamp, read from its tables.
+
+        The board's `cs_ic` is the mean of each column. These series are what the selection
+        checks compare: [`ic_correlation`][alphatonic.Study.ic_correlation],
+        [`effective_trials`][alphatonic.Study.effective_trials],
+        [`backtest_overfitting`][alphatonic.Study.backtest_overfitting] and
+        [`rank_stability`][alphatonic.Study.rank_stability]. To check some of a family's trials
+        only, pass their columns to the functions of `alphatonic.selection`. Nothing is
+        recomputed.
+
+        Args:
+            horizon: Horizon of the IC, in bars; default: the smallest horizon of the trials of
+                `family` and `sample`.
+            family: Only the trials of this family; default: every family.
+            sample: Only the trials of this sample, `in_sample` or `holdout`.
+
+        Returns:
+            One row per timestamp (UTC) at which any of the trials has a row, in time order, and
+                one column per trial, named by its identifier, newest first; `NaN` where a trial has
+                no IC. A trial without saved tables, or not evaluated at the horizon, has no column.
+
+        Raises:
+            ValueError: If `sample` is neither `in_sample` nor `holdout`.
+        """
+        return self._ics(horizon, family, sample)[0]
+
+    def ic_correlation(
+        self,
+        horizon: int | None = None,
+        *,
+        family: str | None = None,
+        sample: Sample = "in_sample",
+        method: str = "spearman",
+        min_overlap: int = MIN_OVERLAP,
+    ) -> pd.DataFrame:
+        """Correlate the per-timestamp rank IC series of every pair of trials.
+
+        Each pair is correlated over the timestamps at which both have an IC; see
+        [`alphatonic.selection.ic_correlation`][alphatonic.selection.ic_correlation]. Trials whose
+        IC series move together are close variants, whatever their parameters say.
+
+        Args:
+            horizon: Horizon of the IC, in bars; default: the smallest horizon of the trials of
+                `family` and `sample`.
+            family: Only the trials of this family; default: every family.
+            sample: Only the trials of this sample, `in_sample` or `holdout`.
+            method: `spearman` or `pearson`.
+            min_overlap: Fewest shared timestamps a correlation needs; below it the pair is
+                `NaN`.
+
+        Returns:
+            A square table indexed both ways by the trials' identifiers, newest first, as the
+                columns of [`ic_by_timestamp`][alphatonic.Study.ic_by_timestamp].
+
+        Raises:
+            ValueError: If `sample`, `method` or `min_overlap` is invalid.
+        """
+        ics = self._ics(horizon, family, sample)[0]
+        return ic_correlation(ics, method=method, min_overlap=min_overlap)
+
+    def effective_trials(
+        self,
+        horizon: int | None = None,
+        *,
+        sample: Sample = "in_sample",
+        method: str = "spearman",
+        min_overlap: int = MIN_OVERLAP,
+    ) -> pd.DataFrame:
+        """Return each family's effective number of independent trials beside its trial count.
+
+        The board multiplies a p-value by the family's count of trials, which treats every trial
+        as a separate chance of a false discovery, even variants whose results are nearly the
+        same. The effective number counts trials by how correlated their IC series are: `n`
+        uncorrelated trials count as `n`, near-copies of one trial as about one. It is a
+        diagnostic for reading the board, whose `adjusted_p` does not use it; the explanation of
+        the selection checks says what it does and does not guarantee.
+
+        For each family it takes the trials of `sample` with saved tables at the horizon,
+        correlates their rank IC series over the timestamps at which all of them have an IC
+        (which keeps the matrix positive semi-definite), and applies
+        [`alphatonic.selection.effective_trials`][alphatonic.selection.effective_trials].
+
+        Args:
+            horizon: Horizon of the IC, in bars; default: the smallest horizon of the trials of
+                `sample`.
+            sample: The trials to count, `in_sample` or `holdout`.
+            method: Correlation of the IC series, `spearman` or `pearson`.
+            min_overlap: Fewest shared timestamps the correlations need.
+
+        Returns:
+            One row per family of the study, indexed by family, newest family first, with `horizon`;
+                `trials`, the board's count across both samples; `n_trials`, the trials used;
+                `excluded`, the trials of `sample` left out because they have no saved tables or no
+                IC at the horizon; `n_timestamps`, the timestamps at which every trial used has an
+                IC; `effective_trials`, between 1 and `n_trials` (1 for a single trial); and
+                `status`: `valid`, `no_trials`, `too_few_timestamps` (fewer than `min_overlap`) or
+                `constant_ic` (a trial's IC does not vary over those timestamps), with
+                `effective_trials` `NaN` unless `valid`.
+
+        Raises:
+            ValueError: If `sample`, `method` or `min_overlap` is invalid.
+        """
+        ics, horizon, considered, used = self._ics(horizon, None, sample)
+        everything = self.trials()
+        counts = Counter(trial.family for trial in everything)
+        groups = {
+            family: [trial.id for trial in used if trial.family == family]
+            for family in dict.fromkeys(trial.family for trial in everything)
+        }
+        rows = []
+        for family, (value, timestamps, status) in _effective(
+            ics, groups, method, min_overlap
+        ).items():
+            members = groups[family]
+            rows.append(
+                {
+                    "family": family,
+                    "horizon": horizon,
+                    "trials": counts[family],
+                    "n_trials": len(members),
+                    "excluded": sum(trial.family == family for trial in considered) - len(members),
+                    "n_timestamps": timestamps,
+                    "effective_trials": value,
+                    "status": status,
+                }
+            )
+        columns = ["family", "horizon", "trials", "n_trials", "excluded", "n_timestamps"]
+        table = pd.DataFrame(rows, columns=[*columns, "effective_trials", "status"])
+        return table.astype({"effective_trials": float}).set_index("family")
+
+    def backtest_overfitting(
+        self,
+        family: str,
+        horizon: int | None = None,
+        *,
+        sample: Sample = "in_sample",
+        blocks: int = 16,
+        statistic: Statistic = "mean",
+    ) -> BacktestOverfitting:
+        """Estimate the probability that selecting the family's best trial overfits.
+
+        Combinatorially symmetric cross-validation (Bailey, Borwein, López de Prado and Zhu,
+        2017) on the rank IC series of the family's trials of `sample` with saved tables at the
+        horizon; see
+        [`alphatonic.selection.backtest_overfitting`][alphatonic.selection.backtest_overfitting].
+        It uses the timestamps at which all of them have an IC, and leaves `horizon - 1` of them
+        out between blocks, so that no in-sample label shares a price move with an out-of-sample
+        one. The check needs many variants and many timestamps; the explanation of the selection
+        checks says why.
+
+        Args:
+            family: The family to check.
+            horizon: Horizon of the IC, in bars; default: the smallest horizon of the family's
+                trials of `sample`.
+            sample: The trials to compare, `in_sample` or `holdout`.
+            blocks: Number of blocks, even, at most 24.
+            statistic: Performance of a trial on a set of timestamps: `mean` IC or `ic_ir`.
+
+        Returns:
+            The probability and the splits behind it, `NaN` with a status when it cannot be
+                computed, such as for fewer than two trials.
+
+        Raises:
+            ValueError: If no trial of the study is in `family`, or an option is invalid.
+        """
+        ics, horizon = self._family_ics(family, horizon, sample)
+        return backtest_overfitting(
+            ics, blocks=blocks, statistic=statistic, purge=max(horizon - 1, 0)
+        )
+
+    def rank_stability(
+        self,
+        family: str,
+        horizon: int | None = None,
+        *,
+        sample: Sample = "in_sample",
+        periods: int = 2,
+        statistic: Statistic = "mean",
+    ) -> RankStability:
+        """Correlate the ranking of the family's trials between consecutive periods.
+
+        The Spearman correlation of the trials' performance in one period with that in the next,
+        over the timestamps at which all of the family's trials of `sample` with saved tables at
+        the horizon have an IC, with `horizon - 1` timestamps left out between periods; see
+        [`alphatonic.selection.rank_stability`][alphatonic.selection.rank_stability].
+
+        Args:
+            family: The family to check.
+            horizon: Horizon of the IC, in bars; default: the smallest horizon of the family's
+                trials of `sample`.
+            sample: The trials to compare, `in_sample` or `holdout`.
+            periods: Number of consecutive periods; 2 compares the two halves.
+            statistic: Performance of a trial in a period: `mean` IC or `ic_ir`.
+
+        Returns:
+            The correlations and the performance behind them, `NaN` with a status when they
+                cannot be computed, such as for fewer than three trials.
+
+        Raises:
+            ValueError: If no trial of the study is in `family`, or an option is invalid.
+        """
+        ics, horizon = self._family_ics(family, horizon, sample)
+        return rank_stability(ics, periods=periods, statistic=statistic, purge=max(horizon - 1, 0))
+
+    def _ics(
+        self, horizon: int | None, family: str | None, sample: str
+    ) -> tuple[pd.DataFrame, int, list[Trial], list[Trial]]:
+        """The IC table of the trials of `family` and `sample` with tables at the horizon.
+
+        Returns the table, the horizon, the trials considered and the trials with a column.
+        """
+        if sample not in ("in_sample", "holdout"):
+            raise ValueError(f"sample must be 'in_sample' or 'holdout', not {sample!r}")
+        considered = [
+            trial
+            for trial in self.trials()
+            if trial.sample == sample and (family is None or trial.family == family)
+        ]
+        if horizon is None:
+            horizon = min((h for trial in considered for h in trial.horizons), default=1)
+        used = [
+            trial
+            for trial in considered
+            if horizon in trial.horizons and self._has_tables(trial.id)
+        ]
+        tables = {trial.id: self.directory / trial.id / TABLES for trial in used}
+        return read_ics(tables, horizon), horizon, considered, used
+
+    def _family_ics(
+        self, family: str, horizon: int | None, sample: str
+    ) -> tuple[pd.DataFrame, int]:
+        if not any(trial.family == family for trial in self.trials()):
+            families = ", ".join(sorted({trial.family for trial in self.trials()})) or "none"
+            raise ValueError(
+                f"no trial of this study is in family {family!r}; its families: {families}"
+            )
+        ics, horizon, _, _ = self._ics(horizon, family, sample)
+        return ics, horizon
 
     def _board(
         self,

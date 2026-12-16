@@ -173,6 +173,28 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
     )
 
 
+def load_ic(directory: Path, horizon: int) -> pd.Series:
+    """Read the cross-sectional rank IC at one horizon from a saved evaluation.
+
+    Reads the `periods` table alone, of any readable format, which is much faster than `load`
+    when only the IC series is needed, as for the selection checks of a study.
+
+    Returns:
+        The `spearman` column of the rows at `horizon`, indexed by timestamp (UTC) in time order,
+        with `NaN` where the IC is undefined. Empty if the table has no row at `horizon`.
+
+    Raises:
+        FileNotFoundError: If the directory holds no `periods` table.
+    """
+    table = pd.read_csv(
+        _file(directory, PERIODS), usecols=["timestamp", "horizon", "spearman"], **_CSV_OPTIONS
+    )
+    table = table[table["horizon"] == horizon]
+    index = pd.DatetimeIndex(pd.to_datetime(table["timestamp"], utc=True), name="timestamp")
+    values = table["spearman"].to_numpy(dtype=float)
+    return pd.Series(values, index=index, name=horizon).sort_index()
+
+
 def _step(periods: pd.DataFrame) -> pd.Timedelta:
     steps = periods.timestamp.drop_duplicates().sort_values().diff().dropna()
     return cast(pd.Timedelta, steps.median()) if len(steps) else pd.Timedelta(0)

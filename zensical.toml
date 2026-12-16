@@ -27,6 +27,7 @@ nav = [
     { "Save and reload results" = "how-to/save-and-reload.md" },
     { "Compare factors" = "how-to/compare-factors.md" },
     { "Keep every trial in a study" = "how-to/run-a-study.md" },
+    { "Check a family for overfitting" = "how-to/check-overfitting.md" },
     { "Troubleshooting" = "how-to/troubleshooting.md" },
   ] },
   { "Reference" = [
@@ -39,6 +40,7 @@ nav = [
     { "Targets and scaling" = "explanation/targets-and-scaling.md" },
     { "Uncertainty" = "explanation/inference.md" },
     { "Trials and holdouts" = "explanation/research-validity.md" },
+    { "Selection and overfitting checks" = "explanation/selection-checks.md" },
     { "Signal persistence" = "explanation/signal-persistence.md" },
     { "Report design" = "explanation/report-design.md" },
     { "Software architecture" = "explanation/design.md" },

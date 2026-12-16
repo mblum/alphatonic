@@ -231,6 +231,76 @@ Spearman IC, its t-statistic, its p-value, and that p-value times `trials`, at m
 cosine's timing part), `trials` and `holdout_uses` (per family), `note`, and one column per context
 key.
 
+## Selection checks
+
+These are computed from the `spearman` column of each trial's saved `periods` table at one
+horizon, and are not saved. The [explanation](../explanation/selection-checks.md) gives the
+definitions and assumptions; the [how-to guide](../how-to/check-overfitting.md) shows them in use.
+The `Study` methods compare the trials of one sample (`in_sample` by default) with saved tables
+at the horizon (by default the smallest horizon of those trials), over the timestamps at which all
+of them have an IC. `backtest_overfitting` and `rank_stability` leave `horizon − 1` timestamps out
+between consecutive blocks or periods. The functions of `alphatonic.selection` take a table of
+ICs directly and purge only what they are told to.
+
+`Study.ic_by_timestamp(horizon, family=..., sample=...)` returns one row per UTC timestamp and one
+column per trial, named by its identifier, newest first; `NaN` where a trial has no IC.
+`Study.ic_correlation` returns the square table of correlations between those columns, each pair
+over the timestamps at which both have an IC: `NaN` below `min_overlap` (30) shared timestamps or
+when either series does not vary there. The diagonal is 1 for a trial with at least `min_overlap`
+ICs that vary, and `NaN` otherwise.
+
+`Study.effective_trials(horizon, sample=..., method=..., min_overlap=...)` has one row per family,
+indexed by `family`, newest family first:
+
+| Column | Contents |
+| --- | --- |
+| `horizon` | The horizon of the ICs, in bars. |
+| `trials` | The board's count: the family's trials in both samples. |
+| `n_trials` | The trials compared: those of `sample` with saved tables at the horizon. |
+| `excluded` | The family's trials of `sample` left out, without saved tables or not evaluated at the horizon. |
+| `n_timestamps` | Timestamps at which every compared trial has an IC. |
+| `effective_trials` | Galwey's effective number of the correlation matrix over those timestamps, between 1 and `n_trials`; 1 for a single trial. |
+| `status` | `valid`; `no_trials`; `too_few_timestamps` (fewer than `min_overlap`); `constant_ic` (a trial's IC does not vary). `effective_trials` is `NaN` unless `valid`. |
+
+`Study.backtest_overfitting(family, horizon, blocks=16, statistic="mean")` and
+`alphatonic.selection.backtest_overfitting` return a `BacktestOverfitting`:
+
+| Field | Contents |
+| --- | --- |
+| `pbo` | Share of the splits whose selected trial has a logit of at most 0. |
+| `status` | `valid`; `too_few_trials` (fewer than 2); `too_few_timestamps` (fewer than 4 per block after the purge); `undefined_statistic` (an `ic_ir` without variation on some half). |
+| `n_trials`, `n_timestamps` | Trials compared, and timestamps at which every one has an IC, before the purge. |
+| `blocks`, `purge`, `statistic` | The options used: blocks (even, 2 to 24), timestamps left out between blocks, and `mean` or `ic_ir`. |
+| `n_combinations` | Splits evaluated: C(`blocks`, `blocks`/2), such as 12,870 for 16. 0 without a result. |
+| `slope` | Least-squares slope of the selected trial's out-of-sample on its in-sample performance across the splits. |
+| `mean_in_sample`, `mean_out_of_sample` | The selected trial's mean performance over the splits on each half. |
+| `probability_of_loss` | Share of the splits whose selected trial has a negative mean IC out of sample. |
+| `combinations` | One row per split (columns below), empty without a result. |
+
+| `combinations` column | Contents |
+| --- | --- |
+| `selected` | Column label of the trial with the best in-sample performance; the first such column on a tie. |
+| `in_sample`, `out_of_sample` | Its performance on the split's in-sample and out-of-sample blocks. |
+| `out_of_sample_rank` | Its rank among all trials out of sample, from 1 (worst) to `n_trials` (best); ties share their average rank. |
+| `logit` | `log(rank / (n_trials + 1 − rank))`. |
+
+The splits are in the order `itertools.combinations(range(blocks), blocks // 2)` lists the
+in-sample blocks, numbered from 0 in time order. When the timestamps after the purge do not
+divide evenly, the first blocks hold one more.
+
+`Study.rank_stability(family, horizon, periods=2, statistic="mean")` and
+`alphatonic.selection.rank_stability` return a `RankStability`:
+
+| Field | Contents |
+| --- | --- |
+| `rank_correlation` | Mean of `rank_correlations`. |
+| `status` | `valid`; `too_few_trials` (fewer than 3); `too_few_timestamps` (fewer than 4 per period after the purge); `undefined_statistic`; `constant_performance` (every trial performs the same in some period). |
+| `n_trials`, `n_timestamps`, `periods`, `purge`, `statistic` | As for `BacktestOverfitting`, with periods for blocks. |
+| `performance` | Each trial's performance (columns) in each period (rows, indexed by the period's first timestamp, `start`). |
+| `rank_correlations` | Spearman correlation of the trials' performance between each period and the one before, indexed by the later period's `start`. |
+
+ICs and performances that agree to 12 decimal places are equal when ranked or compared.
+
 ## Signal persistence
 
 `Evaluation.persistence` holds a `PersistenceEvaluation` with `periods`, `quantiles`, `assets` and

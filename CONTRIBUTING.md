@@ -47,6 +47,7 @@ To run the tests, follow "Local test execution" in [TESTING.md].
 | JSON values of results (`to_dict`) | `export.py` |
 | Saving and loading | `persistence.py` |
 | Studies: trials, the holdout, the board | `study.py` |
+| Selection checks: effective trials, PBO, rank stability | `selection.py` |
 | The tearsheet | `report/__init__.py`, `report/templates/` |
 | The tearsheet's charts | `report/*figures.py`, `report/static/alphatonic.js` |
 | Styles shared by both pages | `report/page.py`, `report/static/` |
