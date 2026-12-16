@@ -98,7 +98,8 @@ result = evaluate(factor, prices, horizons=[5], delay=1)
 
 With `delay=1` the label for row `t` is the return from row `t+1` to row `t+1+5`. Choose one timing
 convention and apply it consistently. Shifting scores as well as setting `delay` can apply the same
-delay twice.
+delay twice. To see how the results change a bar or two later within the same evaluation, report a
+[delay profile](configure-evaluation.md#check-whether-a-signal-survives-a-delay).
 
 ### Check a factor for look-ahead
 

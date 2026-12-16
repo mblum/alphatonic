@@ -20,6 +20,13 @@ reports mean IC and differences between quantile mean returns. Together these mo
 ordering and return-magnitude measures. The exact compact selection is a report design choice,
 not a universal KPI standard.
 
+A delay profile, when the evaluation has one, sits in a closed panel under the overview, because it
+checks the overview's numbers: the rank IC of both analyses and the time-series cosine at each
+delay, by horizon, with the evaluated delay in bold. Beneath each mean it gives the z- or
+t-statistic rather than an interval, since the other delays have no bootstrap, and the timestamps
+or assets averaged, since a later delay has fewer labels. Like the rest of the tearsheet it shows no
+p-values, and it never joins a study's board: it describes one trial, not further trials.
+
 Temporal stability remains a detailed diagnostic; it could join the overview once its aggregation
 across assets and time is clearly defined. Portfolio performance measures fall outside the
 [scope of the evaluator](../index.md#what-alphatonic-does).

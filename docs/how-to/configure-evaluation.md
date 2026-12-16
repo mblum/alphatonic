@@ -97,6 +97,42 @@ raw = evaluate(factor, prices, horizons=[1], time_series={"target": "return"})
 `target="vol_scaled"` gives a risk-adjusted IC. `vol_span` sets the span of the volatility estimate
 (60 bars by default).
 
+## Check whether a signal survives a delay
+
+A signal that works only when trading starts at the very price it was computed from may depend on
+that price: on bid–ask bounce, a stale quote or information from the bar itself. To see whether it
+still works a bar or two later, list those delays in `delay_profile`:
+
+```python
+from alphatonic import evaluate
+from alphatonic.demo import synthetic_market
+
+# Scores that predict only the next bar's return, so nothing is left a bar later.
+factor, prices = synthetic_market(n_assets=30, n_bars=500, persistence=0.0, seed=2)
+result = evaluate(factor, prices, horizons=[1, 5], delay_profile=[1, 2])
+spearman = result.delay_profile.query("method == 'spearman'")
+print(spearman.pivot(index=["analysis", "delay"], columns="horizon", values="mean").round(3))
+```
+
+`result.delay_profile` has one row per horizon, analysis (`cs` or `ts`), method and delay: the mean
+IC, `n_valid` (the timestamps or assets it averages, out of `n_total`) and its test that the IC is
+zero (`hac_z` for the cross-section, `hac_t` for the time series, and `hac_p_value`). The rows of
+`delay` (0 here) are copied from `summary` and `time_series.summary`. The other delays are computed
+the same way, with the same targets and eligibility rules, but without the time-series bootstrap.
+The tearsheet shows the rank IC and cosine of each delay in the panel **Delay profile** under
+**At a glance**.
+
+Compare the rows of one method across delays. Here the one-bar rank IC of both analyses falls
+from about 0.06 at delay 0 to around zero at delays 1 and 2: all of it comes from the first bar. A
+mean that holds up says the signal leaves time to trade. Each later delay loses one more label at the end of the
+window, which `n_valid` shows.
+
+The profile belongs to this evaluation: it adds nothing to `metrics()`, to a study's board or to
+its count of trials, and the evaluation's results stay those at `delay`. Changing `delay` because
+of the profile is a choice made after seeing results. Evaluate the delay you choose as a new
+trial, which a [study](run-a-study.md) counts. The [methodology](../explanation/methodology.md#delay-profile)
+explains why.
+
 ## Read the time-series cosine
 
 Next to Spearman and Pearson, the time-series view reports the **cosine**, a correlation that does
@@ -122,6 +158,10 @@ unaffected.
 
 Enable the bootstrap when you need its intervals. A nonzero `bootstrap_samples` must be at least
 100. Increase `time_series.rolling_step` to compute fewer trailing windows.
+
+Each delay in `delay_profile` adds new labels, a cross-sectional evaluation and one full-period
+time-series pass per horizon, without monthly or rolling windows and without the bootstrap: less
+than a second evaluation would cost, and a small part of one with the bootstrap on.
 
 Window settings such as `"30D"` and `"365D"` count calendar time, including weekends. Horizons,
 delays and bootstrap block lengths count price rows. `for_bars` chooses a preset; it does not change

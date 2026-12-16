@@ -104,6 +104,30 @@ One row per horizon and method, weighting eligible assets equally:
 Per asset with a valid Spearman IC: `asset`, `horizon`, `quantile`, `mean_return` (of the
 time-series target), `n_pairs`.
 
+## Delay profile
+
+`result.delay_profile` compares the headline statistics at `delay` with those at each delay of
+`delay_profile`. It is `None` when `delay_profile` is empty, and for evaluations saved before
+format 6. One row per horizon (ascending), analysis, method (`spearman`, `pearson`, then
+`cosine`) and delay (ascending):
+
+| Column | Contents |
+| --- | --- |
+| `horizon`, `delay` | Label length and delay, in bars. |
+| `analysis`, `method` | `cs` with `spearman` and `pearson`, or `ts` with `spearman`, `pearson` and `cosine`. |
+| `mean` | `cs`: mean IC over valid timestamps; `ts`: mean full-period IC over eligible assets. |
+| `n_valid`, `n_total` | `cs`: `n_periods` and `total_periods`; `ts`: `n_assets` and `total_assets`. |
+| `hac_se`, `hac_p_value` | The standard error and two-sided p-value of the test that the IC is zero: Newey–West with a normal p-value for `cs`, the equal-weighted cosine test with Student's t for `ts`. |
+| `hac_z` | `cs`: `mean / hac_se`. `NaN` for `ts`. |
+| `hac_t` | `ts`: `mean / hac_se`. `NaN` for `cs`. |
+
+The rows of `delay` are the values of `summary` and `time_series.summary`. The rows of another
+delay come from labels that start that many bars after the score, with the same targets,
+volatility estimate and eligibility rules; their Newey–West lags and EWC degrees of freedom follow
+the rules of those tables, applied to the samples at that delay. They have no bootstrap. A
+statistic that cannot be computed is `NaN`, as in the summaries. The profile is not part of
+`metrics()` or of a study's board.
+
 ## Metrics
 
 `result.metrics()` flattens the summaries to finite numbers named
@@ -150,6 +174,7 @@ renaming, removing or reinterpreting one increments it.
 | `cross_section` | The tables `summary`, `periods` and `quantiles`. |
 | `time_series` | The tables `assets`, `monthly`, `rolling`, `summary` and `quantiles`, or null. |
 | `persistence` | The tables `periods`, `quantiles`, `assets` and `summary`, or null. |
+| `delay_profile` | The [delay profile](#delay-profile) table, or null. |
 
 Nothing is recomputed, so the document holds what the tearsheet draws. Forward returns and
 volatilities are left out, as by `save`. The `rolling` table dominates its size, which grows with
@@ -186,11 +211,12 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, which adds `delay_profile.csv.gz`; formats 1 to 5 remain readable, without a delay profile: format 5 added the `hac_*` columns to the time-series `assets` and `summary` tables, which formats 1 to 4 load without, format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |
 | `ts_assets.csv.gz`, `ts_monthly.csv.gz`, `ts_rolling.csv.gz`, `ts_summary.csv.gz`, `ts_quantiles.csv.gz` | The time-series tables, always written for new evaluations. |
+| `delay_profile.csv.gz` | The [delay profile](#delay-profile), written when `delay_profile` lists delays. |
 
 Every table is gzip-compressed CSV. Formats 1 to 3 wrote the same tables as plain `.csv` files
 (`ic_summary.csv`, and so on); they load as before.
@@ -255,6 +281,6 @@ comparison is unavailable; consult status before treating counts as transitions.
 decimals and no metric is annualised.
 
 `metrics()` includes finite means and counts as
-`persistence.<scope>.lag<lag>[.q<quantile>].<metric>.<mean|n_valid|n_total>`. Formats 3 to 5 save
+`persistence.<scope>.lag<lag>[.q<quantile>].<metric>.<mean|n_valid|n_total>`. Formats 3 to 6 save
 four persistence tables (`persistence_*.csv.gz` from format 4); formats 1 and 2 remain readable
 without them. The report renders stored tables without recomputing diagnostics.

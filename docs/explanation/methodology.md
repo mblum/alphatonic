@@ -134,6 +134,48 @@ a bucket, and empty buckets stay missing. In the report, buckets are averaged wi
 timestamp or per asset. They are retrospective: they describe what happened in the sample and are
 not trading thresholds.
 
+## Delay profile
+
+The delay `d` states when a score can first be traded. A signal whose IC exists only at `d = 0`
+earns it in the first bar after the score, at the very price the score was computed from. That
+can come from bid–ask bounce, stale or asynchronous prices, or a score that uses information from
+its own bar, none of which a strategy can trade. A careful protocol therefore also asks whether the
+association survives a bar or two later.
+
+`delay_profile` answers inside one evaluation. For each listed delay `d'`, the labels are
+$\text{price}_{t+d'+h} / \text{price}_{t+d'} - 1$, with the same rules as above, and become targets
+in the same way: a volatility-scaled target divides by the same ex-ante estimate, known at row
+`t` whatever the delay. The cross-section then reports its mean Spearman and Pearson IC with the
+Newey–West test, and the time series its mean full-period IC over eligible assets for each method
+with the [EWC test](inference.md#time-series-tests-ewc), under the same eligibility rules. The rows
+of the evaluated delay are copied from the two summaries, so the table reads as a profile around
+the evaluation's own numbers.
+
+The other delays have no bootstrap interval, and no monthly or rolling windows: those make up most
+of an evaluation's cost, and a robustness check needs the estimate and its test, not every view of
+it. A later delay also has fewer labels, because the last `d' + h` bars have none, and the
+time-series test uses only the labels that end inside the window. Eligibility is decided again at
+each delay, so the assets behind a time-series mean can differ between delays. `n_valid` shows
+both.
+
+Nothing else about the statistics changes: a delay shifts the labels in time but leaves their
+overlap, about `h` bars, as it was, so the lags of the Newey–West error and the degrees of freedom
+of the EWC test are chosen as at the evaluated delay, from the samples' lengths and the horizon.
+
+### Why the profile is not a trial
+
+A [study](research-validity.md#what-the-study-adjustment-means) counts trials because choosing the
+best of several evaluations is a selection. The profile chooses nothing: it reports the same
+signal, data and options under other statements of when trading starts, and the evaluation's
+results, its `metrics()` and its row on a study's board stay those at `delay`. So the profile adds
+no trial, and its p-values are not adjusted.
+
+Choosing the delay *because of* the profile is a selection, though. Reporting delay 0 because
+delay 1 looks worse, or the delay with the largest IC, picks the best of several analyses after
+seeing them. Decide the delay from when the data are really available. If the profile changes
+that decision, evaluate the chosen delay as a new trial, so that the study counts it, and say
+which delays you compared.
+
 ## Related explanations
 
 <span id="trials-and-the-holdout"></span>

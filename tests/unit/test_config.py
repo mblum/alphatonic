@@ -24,6 +24,9 @@ HOUR = 3_600 * 10**9
             ("vol_min_bars", 1),
             ("start", "NaT"),
             ("end", "NaT"),
+            ("delay_profile", (-1,)),
+            ("delay_profile", (True,)),
+            ("delay_profile", 1),
         ]
     ]
     + [(PersistenceOptions, {"lags": x}) for x in [(), (0,), (True,), (1, 1)]]
@@ -126,3 +129,18 @@ def test_coercion_utc_window_and_presets():
             TimeSeriesOptions.for_bars(threshold + pd.Timedelta(delta, "ns")).min_pairs == expected
         )
     assert TimeSeriesOptions.for_bars("1D", min_pairs=77).min_pairs == 77
+
+
+def test_delay_profile_lists_other_unique_delays_and_reads_back():
+    with pytest.raises(ValidationError, match=r"must not repeat a delay: \(1, 2, 1\)"):
+        EvaluationConfig(delay_profile=(1, 2, 1))
+    with pytest.raises(ValidationError, match=r"must not contain the evaluation's delay \(0\)"):
+        EvaluationConfig(delay_profile=(1, 0))
+    with pytest.raises(ValidationError, match=r"evaluation's delay \(2\)"):
+        EvaluationConfig(delay=2, delay_profile=[0, 2])
+    assert EvaluationConfig().delay_profile == ()
+    config = EvaluationConfig(delay=1, delay_profile=["3", 0])
+    assert config.delay_profile == (3, 0)
+    stored = config.model_dump(mode="json")
+    assert stored["delay_profile"] == [3, 0]
+    assert EvaluationConfig.model_validate(stored) == config

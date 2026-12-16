@@ -9,14 +9,29 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
-from alphatonic.config import EvaluationConfig, ReportOptions
+from alphatonic.config import TS_METHODS, EvaluationConfig, ReportOptions
 from alphatonic.cross_section import cross_sectional_ic
 from alphatonic.export import FORMAT_VERSION, columns, jsonable
 from alphatonic.inputs import Panel, prepare
 from alphatonic.progress import ProgressFactory, silent
 from alphatonic.returns import bar_volatility, forward_returns, scale_by_volatility
 from alphatonic.signal_persistence import PersistenceEvaluation, evaluate_persistence
-from alphatonic.time_series import TimeSeriesEvaluation, evaluate_time_series
+from alphatonic.time_series import TimeSeriesEvaluation, evaluate_time_series, full_period_tests
+
+PROFILE_COLUMNS = [
+    "horizon",
+    "analysis",
+    "method",
+    "delay",
+    "mean",
+    "n_valid",
+    "n_total",
+    "hac_se",
+    "hac_z",
+    "hac_t",
+    "hac_p_value",
+]
+"""Columns of [`Evaluation.delay_profile`][alphatonic.Evaluation.delay_profile]."""
 
 
 @dataclass
@@ -61,6 +76,16 @@ class Evaluation:
 
     persistence: PersistenceEvaluation | None = None
     """Signal persistence tables; absent in evaluations saved before format 3."""
+
+    delay_profile: pd.DataFrame | None = None
+    """The headline statistics at `config.delay` and at each delay of `config.delay_profile`, one
+    row per horizon, analysis (`cs` or `ts`), method and delay: the mean IC, how many timestamps
+    or assets it averages, and its test that the IC is zero. The rows of `config.delay` are copied
+    from `summary` and `time_series.summary`; the other delays are computed in the same way, with
+    labels that start that many bars after the score, but without a bootstrap. `None` when
+    `config.delay_profile` is empty, and in evaluations saved before format 6. The results
+    reference describes the columns. It is a diagnostic of the evaluation, not a further trial,
+    and it is not part of [`metrics`][alphatonic.Evaluation.metrics]."""
 
     def __repr__(self) -> str:
         """Describe the evaluation without printing its tables."""
@@ -141,9 +166,9 @@ class Evaluation:
 
         Returns:
             A dictionary with `format` (`"alphatonic.evaluation"`), `format_version`,
-            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, and the
-            tables under `cross_section`, `time_series` and `persistence` (the last two `None`
-            when the evaluation lacks them).
+            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, the tables
+            under `cross_section`, `time_series` and `persistence` (the last two `None` when the
+            evaluation lacks them), and the `delay_profile` table (`None` without one).
         """
         from alphatonic import __version__
 
@@ -164,6 +189,7 @@ class Evaluation:
             ),
             "time_series": tables(None if self.time_series is None else self.time_series.tables()),
             "persistence": tables(None if self.persistence is None else self.persistence.tables()),
+            "delay_profile": None if self.delay_profile is None else columns(self.delay_profile),
         }
 
     def save(self, directory: str | Path) -> Path:
@@ -326,23 +352,93 @@ def evaluate(
         forward_returns=labels,
         volatility=volatility,
         persistence=evaluate_persistence(panel.factor, panel.prices, config),
+        delay_profile=_delay_profile(
+            panel, config, volatility, summary, time_series.summary, progress
+        ),
     )
 
 
 def _targets(
-    labels: dict[int, pd.DataFrame], panel: Panel, config: EvaluationConfig
+    labels: dict[int, pd.DataFrame],
+    panel: Panel,
+    config: EvaluationConfig,
+    volatility: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame | None, dict[str, dict[int, pd.DataFrame]]]:
-    """Return the volatility estimate, if needed, and the targets of both analyses."""
+    """Return the volatility estimate, if needed, and the targets of both analyses.
+
+    A `volatility` estimated before is used instead of estimating it again.
+    """
     kinds = {
         "cross_sectional": config.target,
         "time_series": config.time_series.target,
     }
     if "vol_scaled" not in kinds.values():
         return None, dict.fromkeys(kinds, labels)
-    volatility = bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
-        panel.prices.index
-    )
+    if volatility is None:
+        volatility = bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
+            panel.prices.index
+        )
     scaled = {h: scale_by_volatility(label, volatility, h) for h, label in labels.items()}
     return volatility, {
         analysis: scaled if kind == "vol_scaled" else labels for analysis, kind in kinds.items()
     }
+
+
+def _delay_profile(
+    panel: Panel,
+    config: EvaluationConfig,
+    volatility: pd.DataFrame | None,
+    summary: pd.DataFrame,
+    ts_summary: pd.DataFrame,
+    progress: ProgressFactory,
+) -> pd.DataFrame | None:
+    """Put the summaries at `config.delay` beside those at each delay of `config.delay_profile`.
+
+    Each other delay gets its own labels, targeted as the evaluation's are (with the same
+    volatility estimate, which is known at the score's timestamp whatever the delay), and the
+    same cross-sectional summary and time-series full-period tests. The time-series bootstrap,
+    windows and quantiles are left out: they cost far more and are not part of the comparison.
+    """
+    if not config.delay_profile:
+        return None
+    grid = cast(pd.DatetimeIndex, panel.factor.index)  # prepare validates the timestamp index.
+    parts = [_profile_rows(config.delay, summary, ts_summary)]
+    with progress("Delay profile", len(config.delay_profile)) as advance:
+        for delay in config.delay_profile:
+            advance(0, description=f"Delay profile · delay {delay}")
+            shifted = config.model_copy(update={"delay": delay, "delay_profile": ()})
+            labels = {h: forward_returns(panel.prices, h, delay) for h in config.horizons}
+            _, targets = _targets(labels, panel, shifted, volatility)
+            _, cs_summary, _ = cross_sectional_ic(
+                panel.factor, targets["cross_sectional"], panel.prices, shifted
+            )
+            ts = full_period_tests(
+                panel.factor, targets["time_series"], shifted, grid, panel.start, panel.end
+            )
+            parts.append(_profile_rows(delay, cs_summary, ts))
+            advance()
+    order = {method: i for i, method in enumerate(TS_METHODS)}
+    return (
+        pd.concat(parts, ignore_index=True)
+        .sort_values(
+            ["horizon", "analysis", "method", "delay"],
+            key=lambda column: column.map(order) if column.name == "method" else column,
+            kind="stable",
+        )
+        .reset_index(drop=True)
+    )
+
+
+def _profile_rows(delay: int, summary: pd.DataFrame, ts_summary: pd.DataFrame) -> pd.DataFrame:
+    """The rows of one delay: the summaries' columns under the profile's names."""
+    analyses = {
+        "cs": summary.rename(columns={"n_periods": "n_valid", "total_periods": "n_total"}),
+        "ts": ts_summary.rename(columns={"n_assets": "n_valid", "total_assets": "n_total"}),
+    }
+    return pd.concat(
+        [
+            table.assign(analysis=analysis, delay=delay).reindex(columns=PROFILE_COLUMNS)
+            for analysis, table in analyses.items()
+        ],
+        ignore_index=True,
+    )

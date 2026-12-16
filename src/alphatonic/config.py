@@ -27,6 +27,7 @@ def _reject_bool(value: Any) -> Any:
 
 
 PositiveInt = Annotated[int, Field(gt=0), BeforeValidator(_reject_bool)]
+NonNegativeInt = Annotated[int, Field(ge=0), BeforeValidator(_reject_bool)]
 
 _RELAXED_WINDOWS: dict[str, Any] = {
     "min_pairs": 15,
@@ -216,6 +217,14 @@ class EvaluationConfig(BaseModel):
     delay: int = Field(default=0, ge=0)
     """Extra bars between the observation and the start of the return it is scored against."""
 
+    delay_profile: tuple[NonNegativeInt, ...] = ()
+    """Other delays, in bars, at which to report the headline statistics as a diagnostic, such
+    as `(1,)` to check that the signal still works when trading starts a bar later. Each must be
+    unique and different from `delay`. The result's
+    [`delay_profile`][alphatonic.Evaluation.delay_profile] table then compares them with `delay`.
+    Empty by default, which costs nothing. Choosing `delay` because of this table is a selection:
+    evaluate the chosen delay as a new trial."""
+
     quantiles: int = Field(default=5, ge=2)
     """Number of score buckets in the quantile response tables."""
 
@@ -261,4 +270,11 @@ class EvaluationConfig(BaseModel):
             raise ValueError("end must be after start")
         if len(set(self.horizons)) != len(self.horizons):
             raise ValueError("horizons must be unique")
+        if len(set(self.delay_profile)) != len(self.delay_profile):
+            raise ValueError(f"delay_profile must not repeat a delay: {self.delay_profile}")
+        if self.delay in self.delay_profile:
+            raise ValueError(
+                f"delay_profile must not contain the evaluation's delay ({self.delay}), which the "
+                "profile always reports; list only the other delays"
+            )
         return self

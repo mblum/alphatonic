@@ -12,6 +12,7 @@
   'method-cosine': 'explanation/methodology/#time-series-evaluation',
   'method-coverage': 'how-to/read-a-tearsheet/#3-check-coverage-before-comparing-results',
   'method-persistence': 'explanation/methodology/#signal-persistence',
+  'method-delay-profile': 'explanation/methodology/#delay-profile',
 } %}
 {% macro method(anchor, label='Documentation') -%}
 {%- if anchor in method_pages %}<a class="method-link" href="{{ docs }}{{ method_pages[anchor] }}">{{ label }}</a>{% endif -%}
@@ -69,7 +70,7 @@
       <dl class="facts" aria-label="Evaluation specification">
         <div><dt>Window (UTC, end exclusive)</dt><dd>{{ window }}</dd></div>
         <div><dt>Forecast horizons</dt><dd>{{ config.horizons | join(', ') }} bars{% if bar %} of {{ bar }}{% endif %}</dd></div>
-        <div><dt>Execution delay</dt><dd>{{ config.delay }} bar{{ '' if config.delay == 1 else 's' }}</dd></div>
+        <div><dt>Execution delay</dt><dd>{{ config.delay }} bar{{ '' if config.delay == 1 else 's' }}{% if delay_profile %} · <a href="#delay-profile">profiled at {{ config.delay_profile | sort | join(', ') }}</a>{% endif %}</dd></div>
         <div><dt>Score buckets</dt><dd>{{ config.quantiles }} quantiles</dd></div>
         <div class="wide"><dt>Return targets</dt><dd>{{ targets }} · {{ method('method-design', 'design') }}</dd></div>
         {% for label, value in context.items() %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
@@ -97,6 +98,12 @@
     </article>
     {% if invalid_horizons %}
     <p class="notice">No valid cross-sectional observations for horizons {{ invalid_horizons | join(', ') }}. See <a href="#cs-coverage">coverage</a> and <a href="#cs-status">sample status</a>.</p>
+    {% endif %}
+    {% if delay_profile %}
+    {% call disclosure('delay-profile', 'Delay profile') %}
+      <p class="muted">The mean IC when the return starts the given number of bars after the score; the evaluated delay is in bold. Beneath each mean: its z-statistic (cross-section) or t-statistic (time series), and the timestamps or assets it averages. A check of this trial, not further trials: a delay chosen because of it is a selection. {{ method('method-delay-profile') }}</p>
+      {{ metrics_table(delay_profile) }}
+    {% endcall %}
     {% endif %}
   </section>
 

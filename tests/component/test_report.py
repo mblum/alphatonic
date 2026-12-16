@@ -6,6 +6,7 @@ import pytest
 
 from alphatonic import ReportOptions, Study
 from alphatonic.report.board import render_board
+from tests.support.panels import market
 
 
 class Page(HTMLParser):
@@ -78,6 +79,32 @@ def test_all_unavailable_report_keeps_nulls(result):
         for spec in lines
         for panel in spec["panels"]
     )
+
+
+def test_delay_profile_section_shows_stored_means_only_when_profiled(result, config):
+    from alphatonic import evaluate
+
+    assert 'id="delay-profile"' not in result.render_tearsheet()
+    profiled = evaluate(*market(), config.model_copy(update={"delay": 1, "delay_profile": (3, 0)}))
+    page = profiled.render_tearsheet()
+    assert 'id="delay-profile"' in page and '<a href="#delay-profile">profiled at 0, 3</a>' in page
+    section = page[page.index('id="delay-profile"') : page.index('id="cross-section"')]
+    # One group per mean, and the delays in order, the evaluated one marked and in bold.
+    assert [section.count(name) for name in ["rank IC", "cosine</th>"]] == [2, 1]
+    labels = ["Delay 0 bars<", "Delay 1 bar · evaluated<", "Delay 3 bars<"]
+    assert all(section.count(label) == 3 for label in labels)
+    stored = profiled.delay_profile.set_index(["analysis", "method", "horizon", "delay"])
+    for (analysis, method, _, delay), row in stored.iterrows():
+        if method == "pearson":
+            continue
+        test = f"z {row.hac_z:.2f}" if analysis == "cs" else f"t {row.hac_t:.2f}"
+        unit = "timestamps" if analysis == "cs" else "assets"
+        bold = " emphasis" if delay == 1 else ""
+        # The expected text comes from the stored table, not from the page's formatting code.
+        assert (
+            f'<span class="value{bold}">{row["mean"]:.3f}</span>'
+            f'<span class="detail">{test} · {int(row.n_valid)} {unit}</span>'
+        ) in section
 
 
 class Board(HTMLParser):

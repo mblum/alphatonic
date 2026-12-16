@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `EvaluationConfig.delay_profile` reports the headline statistics at other delays inside the
+  same evaluation, to check that a signal still works when trading starts a bar or two later.
+  `delay_profile=[1]` adds `Evaluation.delay_profile`, a table of the mean cross-sectional and
+  time-series IC at each delay and horizon with its z- or t-statistic, p-value and sample size,
+  beside the evaluated delay's own values, and a **Delay profile** panel under the tearsheet's
+  overview. The other delays have no bootstrap interval. The profile is saved, exported by
+  `to_dict()` and kept with a study's trial, but adds no trial and no metrics: choosing the
+  delay because of it is a selection, which a new trial at that delay must count. Saved
+  evaluations now use format 6, which adds `delay_profile.csv.gz`; formats 1 to 5 still load,
+  without a profile.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

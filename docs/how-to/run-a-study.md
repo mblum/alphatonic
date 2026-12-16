@@ -77,6 +77,26 @@ The count is a lower bound on what you tried: variants you ran outside the study
 evaluating them, are not in it. Never delete a trial's directory to tidy up; removing the failures
 makes the survivors look better than they are.
 
+To check that a signal survives a later start of trading, pass `delay_profile` instead of
+evaluating each delay as another trial. The profile is saved with the trial and shown in its
+tearsheet, and the trial still counts once, with its board row at its own `delay`. If the profile
+makes you change `delay`, evaluate the new delay as a new trial: choosing it after seeing the
+profile is part of what the count records.
+
+```python
+profiled = study.evaluate(
+    factor.rolling(10).mean(),
+    prices,
+    signal="smoothed",
+    parameters={"window": 10},
+    horizons=[5],
+    delay_profile=[1, 2],
+    time_series={"bootstrap_samples": 0},
+)
+print(study.board().loc[profiled.id, "trials"])  # 5: one more, not three
+print(study.evaluation(profiled.id).delay_profile.query("method == 'spearman'"))
+```
+
 ## Compute the signal from data before the window
 
 `window` returns the window an evaluation will use before you run it. Compute the signal from data

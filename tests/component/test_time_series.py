@@ -6,6 +6,8 @@ from alphatonic.time_series import bootstrap_intervals, hac_tests, monthly_stati
 from tests.support.assertions import same_numbers
 from tests.support.oracles import correlation, ewc
 
+HAC = ["hac_dof", "hac_se", "hac_t", "hac_p_value"]
+
 
 def test_window_exact_end_counts_and_method_degeneracy(panel, config):
     x, y = panel
@@ -211,3 +213,23 @@ def test_leap_months_rolling_membership_and_equal_asset_summary(config):
         values = result.assets.loc[result.assets.method == row.method, "ic"].dropna()
         assert row.mean == pytest.approx(values.mean())
         assert row.n_assets == len(values)
+
+
+@pytest.mark.parametrize("delay", [0, 2])
+def test_full_period_tests_are_the_summary_without_windows_or_bootstrap(panel, config, delay):
+    from alphatonic.returns import forward_returns
+    from alphatonic.time_series import evaluate_time_series, full_period_tests
+
+    x, prices = panel
+    config = config.model_copy(update={"delay": delay})
+    options = config.time_series.model_copy(update={"bootstrap_samples": 100})
+    labels = {h: forward_returns(prices, h, delay) for h in config.horizons}
+    grid = x.index
+    start, end = grid[0], grid[-1] + pd.Timedelta(1, "D")
+    full = evaluate_time_series(
+        x, labels, config.model_copy(update={"time_series": options}), grid, start, end
+    )
+    tests = full_period_tests(x, labels, config, grid, start, end)
+    columns = ["horizon", "method", "n_assets", "total_assets", "mean", *HAC]
+    assert list(tests) == columns
+    pd.testing.assert_frame_equal(tests, full.summary[columns], check_exact=True)

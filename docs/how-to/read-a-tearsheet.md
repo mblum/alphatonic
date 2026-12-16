@@ -40,6 +40,12 @@ time. Context fields are facts supplied by the caller, not checks performed by t
 Cross-sectional mean IC averages timestamps. Time-series mean IC averages eligible assets. The two
 means describe different samples and answer different questions.
 
+If the evaluation lists a `delay_profile`, open **Delay profile** under the overview. It repeats
+the rank IC of both analyses and the time-series cosine at each delay, the evaluated one in bold,
+with its z- or t-statistic and the timestamps or assets behind it. A mean that vanishes a bar
+later says the signal needs to trade at the price it was computed from. See
+[check whether a signal survives a delay](configure-evaluation.md#check-whether-a-signal-survives-a-delay).
+
 ## 3. Check coverage before comparing results
 
 In each analysis, read the sample rows of **Metrics by horizon**. Open **Coverage** and
