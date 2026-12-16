@@ -111,29 +111,55 @@ def _read(directory: Path, name: str, key: str) -> pd.DataFrame:
     return table
 
 
+def _metadata(directory: Path) -> dict[str, Any]:
+    """Return the contents of `directory`'s `evaluation.json`, or `{}` if it has none."""
+    if not (directory / METADATA).is_file():
+        return {}
+    metadata = json.loads((directory / METADATA).read_text(encoding="utf-8"))
+    if metadata.get("format_version") not in READABLE_FORMATS:
+        raise ValueError(
+            f"{directory} uses evaluation format {metadata.get('format_version')!r}; "
+            f"this version reads formats {', '.join(map(str, READABLE_FORMATS))}"
+        )
+    return metadata
+
+
+def _config(metadata: dict[str, Any]) -> EvaluationConfig:
+    """Return the options stored in `metadata` as this version reads them."""
+    # Older formats could select one analysis. Preserve their tables as saved, while
+    # removing the retired option from the configuration used by current evaluations.
+    stored = {key: value for key, value in metadata["config"].items() if key != "mode"}
+    if metadata["format_version"] == 1:
+        # Format 1 predates the target options: every label was the forward return.
+        time_series = {**stored.get("time_series", {}), "target": "return"}
+        stored = {**stored, "target": "return", "time_series": time_series}
+    return EvaluationConfig.model_validate(stored)
+
+
+def read_config(directory: Path) -> EvaluationConfig:
+    """Return the options saved in `directory` without reading its tables; see `Study.config`.
+
+    Raises:
+        FileNotFoundError: If `directory` has no `evaluation.json`.
+        ValueError: If it is of a format this version cannot read, or holds no options.
+    """
+    metadata = _metadata(directory)
+    if not metadata:
+        raise FileNotFoundError(f"{directory / METADATA} not found")
+    if "config" not in metadata:
+        raise ValueError(f"{directory / METADATA} holds no evaluation options")
+    return _config(metadata)
+
+
 def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
     """Read the evaluation in `directory`; see `Evaluation.load`."""
-    metadata = {}
-    if (directory / METADATA).is_file():
-        metadata = json.loads((directory / METADATA).read_text(encoding="utf-8"))
-        if metadata.get("format_version") not in READABLE_FORMATS:
-            raise ValueError(
-                f"{directory} uses evaluation format {metadata.get('format_version')!r}; "
-                f"this version reads formats {', '.join(map(str, READABLE_FORMATS))}"
-            )
+    metadata = _metadata(directory)
     if config is None:
         if "config" not in metadata:
             raise ValueError(
                 f"{directory / METADATA} not found; pass the EvaluationConfig the tables came from"
             )
-        # Older formats could select one analysis. Preserve their tables as saved, while
-        # removing the retired option from the configuration used by current evaluations.
-        stored = {key: value for key, value in metadata["config"].items() if key != "mode"}
-        if metadata["format_version"] == 1:
-            # Format 1 predates the target options: every label was the forward return.
-            time_series = {**stored.get("time_series", {}), "target": "return"}
-            stored = {**stored, "target": "return", "time_series": time_series}
-        config = EvaluationConfig.model_validate(stored)
+        config = _config(metadata)
     periods = _read(directory, PERIODS, "periods")
     summary = _read(directory, SUMMARY, "summary")
     quantiles = (

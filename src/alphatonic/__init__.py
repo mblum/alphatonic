@@ -13,7 +13,14 @@ from alphatonic.evaluation import Evaluation, evaluate
 from alphatonic.returns import bar_volatility, forward_returns
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.stats import summarize_ic
-from alphatonic.study import HoldoutError, Study, Trial, UnknownTrialError
+from alphatonic.study import (
+    HoldoutError,
+    RecomputeError,
+    Study,
+    Trial,
+    TrialInputs,
+    UnknownTrialError,
+)
 from alphatonic.time_series import TimeSeriesEvaluation
 
 try:
@@ -27,11 +34,13 @@ __all__ = [
     "HoldoutError",
     "PersistenceEvaluation",
     "PersistenceOptions",
+    "RecomputeError",
     "ReportOptions",
     "Study",
     "TimeSeriesEvaluation",
     "TimeSeriesOptions",
     "Trial",
+    "TrialInputs",
     "UnknownTrialError",
     "__version__",
     "bar_volatility",

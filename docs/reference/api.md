@@ -24,13 +24,17 @@ progress utilities live in the submodules shown below.
 
 ::: alphatonic.Study
     options:
-      members: [window, evaluate, trials, unreadable, trial, evaluation, render_tearsheet, board, to_dict]
+      members: [window, evaluate, trials, unreadable, trial, evaluation, config, render_tearsheet, board, to_dict, recompute, recomputed_from]
 
 ::: alphatonic.Trial
+
+::: alphatonic.TrialInputs
 
 ::: alphatonic.HoldoutError
 
 ::: alphatonic.UnknownTrialError
+
+::: alphatonic.RecomputeError
 
 ### Serve a study
 

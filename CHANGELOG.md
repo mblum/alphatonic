@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Study.recompute` evaluates every trial of a study again into a new study, for when a new
+  version of alphatonic changes a statistic. The new study counts the same trials in each family,
+  with the same holdout, so its adjusted p-values cover all of them; the old study stays as it
+  was. Each new trial keeps the old one's signal, family, parameters, sample, context and note, and
+  runs with its options on its window. Your function rebuilds each trial's data and returns them as
+  `TrialInputs`. `Study.recomputed_from` names the trial each new one re-ran. If a trial fails, a
+  `RecomputeError` names it, and calling `recompute` again completes the new study without
+  evaluating any trial twice.
+- `Study.config` returns the options a trial ran with, reading only its saved settings and not its
+  tables.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

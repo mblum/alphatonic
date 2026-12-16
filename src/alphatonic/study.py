@@ -8,9 +8,10 @@ in-sample evaluations and counts each look at it.
 
 Each trial is a directory `<study>/<id>/`:
 
-    record.json      what was evaluated, on which window and sample, and the flat metrics
-    tables/          the tables, reloadable with `Evaluation.load`
-    tearsheet.html   the tearsheet, only if the evaluation was asked to write it
+    record.json            what was evaluated, on which window and sample, and the flat metrics
+    tables/                the tables, reloadable with `Evaluation.load`
+    tearsheet.html         the tearsheet, only if the evaluation was asked to write it
+    recomputed_from.json   the trial it re-ran, only if `Study.recompute` wrote it
 
 `record.json` is written last, so a directory without one is an evaluation that did not finish,
 and the study ignores it. A tearsheet can be as large as the compressed tables, so by default none
@@ -23,6 +24,8 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, cast
@@ -37,7 +40,7 @@ from alphatonic.evaluation import Evaluation, evaluate
 from alphatonic.export import FORMAT_VERSION as JSON_FORMAT_VERSION
 from alphatonic.export import jsonable
 from alphatonic.inputs import utc_index
-from alphatonic.persistence import METADATA
+from alphatonic.persistence import METADATA, read_config
 from alphatonic.progress import ProgressFactory, silent
 
 RECORD: Final = "record.json"
@@ -48,6 +51,12 @@ TEARSHEET: Final = "tearsheet.html"
 
 TABLES: Final = "tables"
 """Name of the directory holding a trial's tables."""
+
+RECOMPUTED_FROM: Final = "recomputed_from.json"
+"""Name of the file naming the trial that a trial written by `Study.recompute` re-ran."""
+
+RECOMPUTED_FROM_FORMAT_VERSION: Final = 1
+"""Version of the layout of `recomputed_from.json` this module writes and reads."""
 
 IDENTIFIER: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 """What a trial identifier may look like, so that one never names a path outside the study."""
@@ -222,6 +231,49 @@ class Trial(BaseModel):
         return data
 
 
+@dataclass(frozen=True, kw_only=True)
+class TrialInputs:
+    """The data of one trial, as the `inputs` of `Study.recompute` rebuild it.
+
+    [`Study.recompute`][alphatonic.Study.recompute] evaluates a trial again on these data. The
+    fields are keyword-only, so that later versions can add optional ones, such as other data
+    that `Study.evaluate` reads, without breaking the functions that build it.
+    """
+
+    factor: pd.DataFrame | pd.Series
+    """Scores, as for [`alphatonic.evaluate`][alphatonic.evaluate]."""
+
+    prices: pd.DataFrame
+    """Prices, as for `alphatonic.evaluate`. They must reach the end of the trial's window."""
+
+
+class RecomputeError(RuntimeError):
+    """Report the trial at which [`Study.recompute`][alphatonic.Study.recompute] stopped.
+
+    The trials recomputed before it are kept, and calling `recompute` again with the same target
+    resumes from this one. The exception that stopped it is the error's `__cause__`.
+    """
+
+    trial: Trial
+    """The record, in the study being recomputed, of the trial that failed."""
+
+    def __init__(self, message: str, trial: Trial) -> None:
+        super().__init__(message)
+        self.trial = trial
+
+
+class _Recomputation(BaseModel):
+    """What `recomputed_from.json` holds: the trial that a recomputed trial re-ran."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    format_version: Literal[1] = RECOMPUTED_FROM_FORMAT_VERSION
+    study: str
+    """The directory of the study that holds the trial, as an absolute path."""
+    trial: str
+    """The trial's identifier in that study."""
+
+
 class Study:
     """Keep every evaluation of a research question as a trial in one directory.
 
@@ -358,7 +410,41 @@ class Study:
         """
         if config is not None and options:
             raise TypeError("pass either a config or keyword options, not both")
-        config = config or EvaluationConfig(**options)
+        return self._evaluate(
+            factor,
+            prices,
+            config or EvaluationConfig(**options),
+            signal=signal,
+            summary=summary,
+            family=family,
+            parameters=parameters,
+            holdout=holdout,
+            context=context,
+            versions=versions,
+            note=note,
+            report=report,
+            progress=progress,
+        )
+
+    def _evaluate(
+        self,
+        factor: pd.DataFrame | pd.Series,
+        prices: pd.DataFrame,
+        config: EvaluationConfig,
+        *,
+        signal: str,
+        summary: str | None,
+        family: str | None,
+        parameters: dict[str, JsonValue] | None,
+        holdout: bool,
+        context: dict[str, str] | None,
+        versions: dict[str, str | None] | None,
+        note: str | None,
+        report: bool,
+        progress: ProgressFactory,
+        origin: _Recomputation | None = None,
+    ) -> Trial:
+        """Evaluate and save a trial as `evaluate` does; `origin` names the trial it re-runs."""
         clashes = sorted(set(context or {}) & {"id", *BOARD_COLUMNS})
         if clashes:
             raise ValueError(f"context keys {clashes} are board columns; rename them")
@@ -405,6 +491,11 @@ class Study:
         if report:
             count = 1 + sum(item.family == trial.family for item in self.trials())
             result.tearsheet(directory / TEARSHEET, **self._tearsheet(trial, count, None))
+        if origin is not None:
+            # Before the record, so that a finished trial always says which trial it re-ran.
+            (directory / RECOMPUTED_FROM).write_text(
+                origin.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            )
         partial = directory / f"{RECORD}.partial"
         partial.write_text(trial.model_dump_json(indent=2) + "\n", encoding="utf-8")
         partial.replace(directory / RECORD)
@@ -439,6 +530,29 @@ class Study:
         """
         self.trial(identifier)
         return Evaluation.load(self.directory / identifier / TABLES)
+
+    def config(self, identifier: str) -> EvaluationConfig:
+        """Return the options one finished trial ran with, without reading its tables.
+
+        Only the trial's record and its `tables/evaluation.json` are read, so this is quicker than
+        `evaluation(identifier).config` and gives the same options. Options saved by earlier
+        versions are read as [`Evaluation.load`][alphatonic.Evaluation.load] reads them: those of
+        evaluation format 1 have both targets set to `return`, which is what they were computed
+        with. `start` and `end` are the window the study passed to the evaluation after applying
+        the holdout rule, and can be `None` where it was left open; the record's `start` and `end`
+        are the window evaluated.
+
+        Raises:
+            UnknownTrialError: If the identifier is malformed or no finished trial has it.
+            FileNotFoundError: If the trial has no saved options.
+            ValueError: If the options were saved in a format this version cannot read.
+        """
+        self.trial(identifier)
+        try:
+            return read_config(self.directory / identifier / TABLES)
+        except FileNotFoundError as error:
+            message = f"trial {identifier!r} has no saved options: {error}"
+            raise FileNotFoundError(message) from error
 
     def render_tearsheet(self, identifier: str) -> str:
         """Return the tearsheet of one finished trial as a page of HTML, drawn from its tables.
@@ -600,6 +714,202 @@ class Study:
         }
         return cast(dict[str, Any], jsonable(document))
 
+    def recompute(
+        self,
+        into: Study | str | Path,
+        inputs: Callable[[Trial, EvaluationConfig], TrialInputs],
+        *,
+        progress: ProgressFactory = silent,
+    ) -> list[Trial]:
+        """Evaluate every finished trial of this study again, oldest first, into the study `into`.
+
+        Use it when a new version of alphatonic changes a statistic. A study never overwrites a
+        trial, so the new numbers go into a new study, which counts the same trials and so
+        adjusts its p-values for all of them. `inputs` rebuilds the data of each trial from its
+        record. Each new trial keeps the record's signal, family, summary, parameters, sample,
+        context, note and versions other than alphatonic's. It runs with the options of
+        [`config`][alphatonic.Study.config] on the window of the record, from `start` to `end`,
+        records the version of alphatonic that ran it, and stores a tearsheet if the trial it
+        re-runs stored one. [`recomputed_from`][alphatonic.Study.recomputed_from] of the new
+        study names the trial each one re-ran.
+
+        Nothing is evaluated unless every record of this study can be read, every trial has its
+        options saved, and every trial ran with this study's `holdout_start`. When `inputs` or an
+        evaluation fails after that, the trials recomputed so far are kept and a
+        [`RecomputeError`][alphatonic.RecomputeError] names the trial that failed. The new study
+        then counts fewer trials than this one: call `recompute` again with the same target to
+        complete it. Trials it already holds are not evaluated again, and the list returned
+        includes them.
+
+        A recomputed holdout trial is not another look at the holdout: it repeats a look that
+        this study already counts, with the same choices. The new study counts it once, as this
+        one does.
+
+        Args:
+            into: The new study, or its directory; a directory gets a study with this study's
+                `holdout_start` and `name`. It must have the same `holdout_start` and hold no
+                trials but those an earlier call recomputed from this study.
+            inputs: Returns the data of one trial. It is called with the trial's record and the
+                options the trial will run with: those of `config`, with the record's window as
+                `start` and `end`. The prices must reach the end of the window.
+            progress: A progress display; see `alphatonic.progress`.
+
+        Returns:
+            The records of the new trials: one for each trial of this study, oldest first.
+
+        Raises:
+            ValueError: If `into` is this study, has another `holdout_start`, or holds records
+                that cannot be read or trials that are not recomputations of this study's; or if
+                a record of this study cannot be read or a trial ran with another holdout
+                boundary.
+            FileNotFoundError: If a trial has no saved options.
+            RecomputeError: If `inputs` or an evaluation fails. Its `trial` is the record of the
+                trial that failed, and its cause the exception.
+
+        Examples:
+            ```python
+            from alphatonic import Study, TrialInputs
+            from alphatonic.demo import synthetic_market
+
+            factor, prices = synthetic_market(n_assets=20, n_bars=300, seed=1)
+            study = Study("smoothing")
+            for window in (1, 5):
+                study.evaluate(
+                    factor.rolling(window).mean(),
+                    prices,
+                    signal="smoothed",
+                    parameters={"window": window},
+                    horizons=[1],
+                    time_series={"bootstrap_samples": 0},
+                )
+
+
+            def rebuild(trial, config):
+                window = trial.parameters["window"]
+                return TrialInputs(factor=factor.rolling(window).mean(), prices=prices)
+
+
+            again = study.recompute("smoothing-again", rebuild)
+            print([trial.parameters for trial in again])  # [{'window': 1}, {'window': 5}]
+            ```
+        """
+        target = (
+            into
+            if isinstance(into, Study)
+            else Study(into, holdout_start=self.holdout_start, name=self.name)
+        )
+        if target.directory.resolve() == self.directory.resolve():
+            raise ValueError(f"cannot recompute {self.directory} into itself; name a new study")
+        if target.holdout_start != self.holdout_start:
+            raise ValueError(
+                f"{target.directory} has {_holdout(target.holdout_start)} and {self.directory} "
+                f"has {_holdout(self.holdout_start)}; recompute into a study with the same "
+                f"holdout_start"
+            )
+        sources, unreadable = self._scan()
+        if unreadable:
+            raise ValueError(
+                f"cannot recompute {self.directory}: {len(unreadable)} records cannot be read, so "
+                f"their trials would not be counted: {', '.join(map(str, unreadable))}"
+            )
+        sources.sort(key=lambda trial: (trial.created_at, trial.id))
+        configs: dict[str, EvaluationConfig] = {}
+        for trial in sources:
+            if trial.holdout_start != self.holdout_start:
+                raise ValueError(
+                    f"trial {trial.id} ran with {_holdout(trial.holdout_start)}, but "
+                    f"{self.directory} is opened with {_holdout(self.holdout_start)}; open it "
+                    f"with the holdout_start its trials ran with"
+                )
+            options = self.config(trial.id)
+            configs[trial.id] = options.model_copy(update={"start": trial.start, "end": trial.end})
+
+        existing, broken = target._scan()
+        if broken:
+            raise ValueError(
+                f"{target.directory} holds records that cannot be read: "
+                f"{', '.join(map(str, broken))}; recompute into a new directory"
+            )
+        origins = target.recomputed_from()
+        known = {trial.id for trial in sources}
+        others = [trial.id for trial in existing if origins.get(trial.id) not in known]
+        if others:
+            raise ValueError(
+                f"{target.directory} already holds trials that are not recomputations of the "
+                f"trials of {self.directory}, such as {others[0]}; recompute into a new directory"
+            )
+        done = {origins[trial.id]: trial for trial in existing}
+        if len(done) < len(existing):
+            repeated = Counter(origins.values()).most_common(1)[0][0]
+            raise ValueError(f"{target.directory} holds trial {repeated} recomputed twice")
+
+        pending = [trial for trial in sources if trial.id not in done]
+        study = str(self.directory.resolve())
+        with progress("Recomputing trials", len(pending)) as advance:
+            for trial in pending:
+                try:
+                    data = inputs(trial, configs[trial.id])
+                    if not isinstance(data, TrialInputs):
+                        raise TypeError(f"inputs returned {type(data).__name__}, not TrialInputs")
+                    end = _data_end(data.prices)
+                    if end is not None and end < trial.end:
+                        raise ValueError(
+                            f"the prices end at {end:%Y-%m-%d %H:%M}, before the trial's window "
+                            f"ends at {trial.end:%Y-%m-%d %H:%M}"
+                        )
+                    done[trial.id] = target._evaluate(
+                        data.factor,
+                        data.prices,
+                        configs[trial.id],
+                        signal=trial.signal,
+                        summary=trial.summary,
+                        family=trial.family,
+                        parameters=trial.parameters,
+                        holdout=trial.sample == "holdout",
+                        context=trial.context,
+                        versions={k: v for k, v in trial.versions.items() if k != "alphatonic"},
+                        note=trial.note,
+                        report=(self.directory / trial.id / TEARSHEET).is_file(),
+                        progress=progress,
+                        origin=_Recomputation(study=study, trial=trial.id),
+                    )
+                except Exception as error:
+                    raise RecomputeError(
+                        f"recomputing trial {trial.id} ({trial.signal}) failed: "
+                        f"{type(error).__name__}: {error}. {target.directory} holds {len(done)} "
+                        f"of the {len(sources)} trials of {self.directory}; fix the cause and call "
+                        f"recompute with the same target again to complete it",
+                        trial,
+                    ) from error
+                advance()
+        return [done[trial.id] for trial in sources]
+
+    def recomputed_from(self) -> dict[str, str]:
+        """Return the trials that [`recompute`][alphatonic.Study.recompute] wrote into this study.
+
+        Each such trial's directory holds `recomputed_from.json`, which names the trial it re-ran
+        and the directory of the study that holds it. Trials evaluated by
+        [`evaluate`][alphatonic.Study.evaluate] are left out, so a study `recompute` never wrote
+        into gives an empty dictionary.
+
+        Returns:
+            Each recomputed trial's identifier, oldest first, mapped to that of the trial it re-ran.
+
+        Raises:
+            ValueError: If the `recomputed_from.json` of a finished trial cannot be read.
+        """
+        origins: dict[str, str] = {}
+        for trial in sorted(self.trials(), key=lambda trial: (trial.created_at, trial.id)):
+            path = self.directory / trial.id / RECOMPUTED_FROM
+            if not path.is_file():
+                continue
+            try:
+                origin = _Recomputation.model_validate_json(path.read_text(encoding="utf-8"))
+            except (ValidationError, OSError) as error:
+                raise ValueError(f"{path} cannot be read: {error}") from error
+            origins[trial.id] = origin.trial
+        return origins
+
     def _board(
         self,
         trials: list[Trial],
@@ -707,6 +1017,11 @@ def _slug(name: str) -> str:
     return slug or "signal"
 
 
+def _holdout(start: datetime | None) -> str:
+    """Describe a holdout boundary for an error message."""
+    return "no holdout" if start is None else f"a holdout from {start.isoformat()}"
+
+
 def _assets_line(assets: list[str], shown: int = 20) -> str:
     """Count the assets and name the first `shown` of them."""
     names = ", ".join(assets[:shown])
@@ -748,11 +1063,14 @@ def _version() -> str:
 __all__ = [
     "BOARD_COLUMNS",
     "DESCENDING",
+    "RECOMPUTED_FROM",
     "RECORD",
     "TABLES",
     "TEARSHEET",
     "HoldoutError",
+    "RecomputeError",
     "Study",
     "Trial",
+    "TrialInputs",
     "UnknownTrialError",
 ]
