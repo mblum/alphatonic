@@ -22,8 +22,9 @@ class Panel:
     """Prices on the same rows and columns."""
 
     history: pd.DataFrame
-    """Every price before the end of the window, including rows before its start. Only the
-    volatility estimate of `vol_scaled` targets reads the rows before the start."""
+    """Every price before the end of the window, including rows before its start. The rows
+    before the start are read only for the volatility estimate of `vol_scaled` targets and for
+    each asset's first price, which says whether it was listed before the window began."""
 
     start: pd.Timestamp
     """Inclusive start of the window (UTC)."""
