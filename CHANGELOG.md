@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The time-series view judges each asset on the part of a window in which it is listed, from its
+  first price to its last, so assets that list or delist during the evaluation keep their IC and
+  count in the universe mean. Before, coverage was measured over the whole window, and an asset
+  listed for less than 80% of it was `low_coverage`: the full-period figures described the assets
+  that traded throughout. Gaps while an asset is listed still count as missing. Prices from
+  before `start` tell an asset that was already trading from a new listing. An asset listed for
+  fewer than `min_horizons` horizons of a window has the new status `short_listing`. `n_expected`
+  now counts each asset's own expected bars, and `pair_coverage` is `NaN`, not 0, for an asset
+  with none, so `mean_pair_coverage` averages over the assets with expected bars. Results change
+  for any evaluation in which an asset's prices start or end inside the window.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

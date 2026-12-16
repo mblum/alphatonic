@@ -101,11 +101,24 @@ ends inside it**: a month never uses a return that settles in the next month. Mo
 fully inside the evaluation period are `partial_window`. Rolling endpoints fall every `rolling_step`
 after `start`, through `end`.
 
-**Eligibility.** A window needs `min_pairs` (100) finite pairs, `min_coverage` (80%) of its
-expected bars, and a length of at least `min_horizons` (20) horizons. Expected bars are those whose
-label can end inside the window, so the deterministic end-of-window exclusion is not counted as
-missing data, but missing prices and scores are. These are sample-size heuristics, not significance
-thresholds.
+**Eligibility.** A window needs a length of at least `min_horizons` (20) horizons, `min_pairs`
+(100) finite pairs, and `min_coverage` (80%) of its expected bars. Each asset is judged on the part
+of the window in which it is listed, from its first price to its last; prices from before `start`
+count, so an asset that was already trading is not mistaken for a new listing. The listed part
+needs `min_horizons` horizons too, or the status is `short_listing`. Expected bars are those
+whose label can end inside the window and lies between the asset's first and last price. So the
+deterministic end-of-window exclusion and the bars before a listing or after a delisting are not
+counted as missing data, but gaps in the prices while the asset is listed, and missing scores, are.
+An asset with no expected bars has `NaN` coverage. These are sample-size heuristics, not
+significance thresholds.
+
+Judging an asset on its listed part keeps the full-period view from describing survivors only:
+over the whole window, an asset listed for the last half of the year could never reach 80%
+coverage. The cost is precision. The universe mean weights assets equally, so a short history
+counts as much as a full one, and its IC is noisier. For persistent scores it is also biased
+towards zero, because the sample means of a short sample take part of the covariance: in the
+calibration model, by about 10% at 115 pairs and 3% at 1000. Raise `min_pairs` to leave short
+histories out.
 
 **Monthly TS ICIR** is an asset's mean monthly IC divided by its sample standard deviation,
 unannualised. It needs `min_months` (6) valid months and is marked `preliminary` below twelve. The

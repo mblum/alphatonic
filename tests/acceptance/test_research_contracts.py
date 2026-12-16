@@ -104,3 +104,49 @@ def test_known_time_series_positive_negative_and_zero_association(config):
     ].set_index("asset")
     np.testing.assert_allclose(pearson.ic, [1, -1, 0], atol=2e-12)
     assert pearson.n_pairs.tolist() == [6, 6, 6]
+
+
+def test_time_series_judges_assets_on_their_listed_life(config):
+    from tests.support.oracles import correlation, returns
+
+    # Sixty daily bars; the window starts at row 10, so rows 0-9 are earlier history. Horizon 2:
+    # the window's 50 rows hold 48 labels that end inside it.
+    index = pd.date_range("2024-01-01", periods=60, tz="UTC")
+    names = ["steady", "listed", "delisted", "outage", "gone"]
+    rng = np.random.default_rng(23)
+    prices = 100 * np.cumprod(1 + 0.01 * rng.normal(size=(60, 5)), axis=0)
+    rows = np.arange(60)[:, None]
+    priced = np.column_stack(
+        [
+            rows[:, 0] >= 0,
+            rows[:, 0] >= 30,  # listed at row 30, the window's 21st bar
+            rows[:, 0] <= 34,  # last price at row 34
+            (rows[:, 0] < 10) | (rows[:, 0] >= 30),  # priced before the window, then 20 missing
+            rows[:, 0] <= 5,  # gone before the window starts
+        ]
+    )
+    p = pd.DataFrame(np.where(priced, prices, np.nan), index=index, columns=names)
+    x = pd.DataFrame(np.where(priced, rng.normal(size=(60, 5)), np.nan), index=index, columns=names)
+    options = config.time_series.model_copy(update={"min_coverage": 0.8})
+    result = evaluate(
+        x,
+        p,
+        config.model_copy(update={"horizons": (2,), "start": index[10], "time_series": options}),
+    )
+    assets = result.time_series.assets.loc[result.time_series.assets.method == "pearson"]
+    assets = assets.set_index("asset")
+    # "listed" can label its 28 rows from row 30; "delisted" the 23 rows up to row 32; "outage"
+    # is judged on all 48 rows, since its earlier prices make the 20 missing rows a gap.
+    assert assets.n_expected.tolist() == [48, 28, 23, 48, 0]
+    assert assets.n_pairs.tolist() == [48, 28, 23, 28, 0]
+    assert assets.status.tolist() == ["valid", "valid", "valid", "low_coverage", "short_listing"]
+    assert assets.loc["outage", "pair_coverage"] == pytest.approx(28 / 48)
+    assert np.isnan(assets.loc["gone", "pair_coverage"])
+    labels = returns(p.to_numpy(), 2)
+    for j, name in enumerate(names[:3]):
+        assert assets.loc[name, "ic"] == pytest.approx(
+            correlation(x.iloc[10:58, j], labels[10:58, j], "pearson"), rel=1e-12
+        )
+    summary = result.time_series.summary.set_index("method").loc["pearson"]
+    assert summary.n_assets == 3 and summary.total_assets == 5
+    assert summary.mean_pair_coverage == pytest.approx((1 + 1 + 1 + 28 / 48) / 4)

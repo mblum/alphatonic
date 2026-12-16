@@ -63,12 +63,12 @@ vol-scaled return when `target="vol_scaled"`. The buckets are retrospective.
 | `asset`, `horizon`, `method` | The row's keys. |
 | `window_start`, `window_end` | The half-open window `[start, end)`. |
 | `complete` | Whether the window lies fully inside the evaluation period. |
-| `n_expected` | Bars whose label ends inside the window. |
+| `n_expected` | Bars whose label ends inside the window and lies between the asset's first and last price. |
 | `n_pairs` | Of those, bars with a finite score and label. |
 | `boundary_excluded` | Bars in the window whose label ends outside it. |
-| `pair_coverage` | `n_pairs / n_expected`. |
+| `pair_coverage` | `n_pairs / n_expected`; `NaN` when `n_expected` is 0. |
 | `long_fraction` | Share of the pairs with a positive score. |
-| `status` | `valid`, `partial_window`, `short_window`, `insufficient_pairs`, `low_coverage`, then `constant_signal` or `constant_returns` for `spearman` and `pearson`, or `zero_signal` or `zero_returns` for `cosine` (first applicable). |
+| `status` | `valid`, `partial_window`, `short_window`, `short_listing`, `insufficient_pairs`, `low_coverage`, then `constant_signal` or `constant_returns` for `spearman` and `pearson`, or `zero_signal` or `zero_returns` for `cosine` (first applicable). |
 | `first_pair`, `last_pair` | First and last bar with a pair. |
 | `ic` | The IC if `status` is `valid`, else `NaN`. |
 | `ic_timing`, `ic_static` | For `cosine`: the parts of `ic` due to the covariance and to the means; they add up to `ic`. `NaN` for the other methods. |
@@ -94,7 +94,7 @@ One row per horizon and method, weighting eligible assets equally:
 | `n_assets`, `total_assets` | Assets with a valid full-period IC, and all assets. |
 | `mean`, `median`, `q25`, `q75`, `positive_fraction` | Over eligible assets. Quartiles describe dispersion, not uncertainty. |
 | `mean_timing`, `mean_static` | For `cosine`: the mean of the assets' timing and static parts. `NaN` for the other methods. |
-| `mean_pair_coverage` | Over all assets. |
+| `mean_pair_coverage` | Over assets with expected bars. |
 | `universe_valid_months`, `universe_skipped_months`, `universe_monthly_mean_ic`, `universe_monthly_std_ic`, `universe_monthly_ic_ir`, `universe_monthly_ir_status` | Average the eligible assets' IC within each month first, then summarise across months. The asset set can change between months. |
 | `ci95_lower`, `ci95_upper`, `bootstrap_*` | Interval for the mean asset IC, using one block resampling shared by all assets, and its status: `disabled`, `too_few_blocks`, `no_eligible_assets`, `insufficient_draws` or `valid`. |
 | `hac_dof`, `hac_se`, `hac_t`, `hac_p_value` | The same test as in `assets`, for `mean`. The assets' contributions are added bar by bar, so assets that move together are not counted as independent. `NaN` without eligible assets. |

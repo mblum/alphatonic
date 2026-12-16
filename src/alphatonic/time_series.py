@@ -97,6 +97,49 @@ def _nonzero(values: np.ndarray, finite: np.ndarray) -> np.ndarray:
     return (finite & (values != 0)).any(axis=0)
 
 
+_UNBOUNDED = np.iinfo(np.int64).max // 4
+"""Row of the last price of an asset whose listing is not known: later than any label ends."""
+
+
+@dataclass(frozen=True)
+class Listing:
+    """Each asset's listed life: the rows of its first and last price on the evaluation grid.
+
+    An asset priced before the grid starts has its first price at row 0, so a gap at the start
+    of the grid counts as missing data rather than as a later listing. One never priced has its
+    first price after the grid and its last before it, so it is listed at no row.
+    """
+
+    first: np.ndarray
+    last: np.ndarray
+
+    @classmethod
+    def of(cls, history: pd.DataFrame, grid: pd.DatetimeIndex) -> Listing:
+        """Find each column's first and last price in `history`, as rows of `grid`.
+
+        Args:
+            history: Prices up to the end of the grid, including rows before its start.
+            grid: The bars of the evaluation window, in time order.
+        """
+        priced = history.notna().to_numpy()
+        if not len(priced):
+            return cls(first=np.full(priced.shape[1], len(grid)), last=np.full(priced.shape[1], -1))
+        stamps = cast(pd.DatetimeIndex, history.index).as_unit("ns").view("int64")
+        rows = grid.as_unit("ns").view("int64")
+        ever = priced.any(axis=0)
+        first = stamps[priced.argmax(axis=0)]
+        last = stamps[len(priced) - 1 - priced[::-1].argmax(axis=0)]
+        return cls(
+            first=np.where(ever, np.searchsorted(rows, first, side="left"), len(grid)),
+            last=np.where(ever, np.searchsorted(rows, last, side="right") - 1, -1),
+        )
+
+    @classmethod
+    def throughout(cls, assets: int) -> Listing:
+        """Treat every asset as listed before the grid starts and after it ends."""
+        return cls(first=np.zeros(assets, dtype=int), last=np.full(assets, _UNBOUNDED))
+
+
 @dataclass(frozen=True)
 class WindowData:
     """Scores, targets and timestamps of one horizon as arrays, converted once for all windows.
@@ -110,10 +153,21 @@ class WindowData:
     returns: np.ndarray
     stamps: np.ndarray
     label_ends: np.ndarray
+    listing: Listing
 
     @classmethod
-    def of(cls, x: pd.DataFrame, y: pd.DataFrame, endpoints: pd.DatetimeIndex) -> WindowData:
-        """Convert scores `x`, targets `y` and the label end of each row (`NaT` for none)."""
+    def of(
+        cls,
+        x: pd.DataFrame,
+        y: pd.DataFrame,
+        endpoints: pd.DatetimeIndex,
+        listing: Listing | None = None,
+    ) -> WindowData:
+        """Convert scores `x`, targets `y` and the label end of each row (`NaT` for none).
+
+        `listing` gives the rows of each asset's first and last price; by default every asset is
+        listed throughout.
+        """
         ends = pd.DatetimeIndex(endpoints).as_unit("ns")
         return cls(
             assets=x.columns.to_numpy(),
@@ -121,7 +175,14 @@ class WindowData:
             returns=y.to_numpy(float),
             stamps=cast(pd.DatetimeIndex, x.index).as_unit("ns").view("int64"),
             label_ends=np.where(ends.isna(), np.iinfo(np.int64).max, ends.view("int64")),
+            listing=Listing.throughout(x.shape[1]) if listing is None else listing,
         )
+
+
+def _rows_between(rows: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """Count, for each asset, the sorted `rows` that lie in `[low, high]`."""
+    counts = np.searchsorted(rows, high, side="right") - np.searchsorted(rows, low, side="left")
+    return np.maximum(counts, 0)
 
 
 def window_arrays(
@@ -140,6 +201,12 @@ def window_arrays(
     entry per asset and method, assets first, in the order of `WINDOW_COLUMNS`; timestamps are
     `datetime64[ns]` in UTC.
 
+    An asset is judged on the part of the window in which it is listed, from its first price to
+    its last (`data.listing`). It needs `min_horizons` horizons of listed bars, `min_pairs`
+    pairs, and pairs at `min_coverage` of its expected bars: those whose label ends inside the
+    window and lies within the listing. A gap while it is listed counts as missing; the bars
+    before it is listed or after it stops do not.
+
     Eligibility is shared by the methods; what else makes an IC undefined is not. Spearman and
     Pearson need variation in scores and targets. The cosine accepts a constant score, which is
     a valid position, and needs only a non-zero value on each side. Its row also carries the
@@ -153,17 +220,27 @@ def window_arrays(
     scores, returns = data.scores[eligible], data.returns[eligible]
     finite = np.isfinite(scores) & np.isfinite(returns)
     counts = finite.sum(axis=0)
-    expected = int(eligible.sum())
-    coverage = counts / expected if expected else np.zeros(len(counts))
-    duration_ok = int(in_window.sum()) >= options.min_horizons * horizon
+    first_price, last_price = data.listing.first, data.listing.last
+    listed = _rows_between(np.flatnonzero(in_window), first_price, last_price)
+    # A label from row t spans the prices of rows t + delay through t + delay + horizon, so it
+    # can exist only from `delay` rows before the first price until `delay + horizon` rows
+    # before the last.
+    expected = _rows_between(
+        np.flatnonzero(eligible),
+        first_price - config.delay,
+        last_price - config.delay - horizon,
+    )
+    coverage = np.divide(counts, expected, out=np.full(len(counts), np.nan), where=expected > 0)
+    needed = options.min_horizons * horizon
     eligibility = _first_reason(
         [
             np.full(len(counts), not complete),
-            np.full(len(counts), not duration_ok),
+            np.full(len(counts), int(in_window.sum()) < needed),
+            listed < needed,
             counts < options.min_pairs,
             coverage < options.min_coverage,
         ],
-        ["partial_window", "short_window", "insufficient_pairs", "low_coverage"],
+        ["partial_window", "short_window", "short_listing", "insufficient_pairs", "low_coverage"],
     )
     ineligible = eligibility != "valid"
     if ineligible.all():
@@ -196,9 +273,9 @@ def window_arrays(
     positive = (finite & (scores > 0)).sum(axis=0)
     long_fraction = np.divide(positive, counts, out=np.full(len(counts), np.nan), where=counts > 0)
     missing = np.iinfo(np.int64).min
-    if expected:
+    if len(stamps):
         first = np.where(counts > 0, stamps[finite.argmax(axis=0)], missing)
-        last = np.where(counts > 0, stamps[expected - 1 - finite[::-1].argmax(axis=0)], missing)
+        last = np.where(counts > 0, stamps[len(stamps) - 1 - finite[::-1].argmax(axis=0)], missing)
     else:
         first = last = np.full(len(counts), missing)
     each = len(TS_METHODS)
@@ -210,9 +287,9 @@ def window_arrays(
         "window_start": np.full(rows, start.value, dtype="int64"),
         "window_end": np.full(rows, end.value, dtype="int64"),
         "complete": np.full(rows, complete),
-        "n_expected": np.full(rows, expected),
+        "n_expected": np.repeat(expected, each),
         "n_pairs": np.repeat(counts, each),
-        "boundary_excluded": np.full(rows, int(in_window.sum()) - expected),
+        "boundary_excluded": np.full(rows, int(in_window.sum()) - len(stamps)),
         "pair_coverage": np.repeat(coverage, each),
         "long_fraction": np.repeat(long_fraction, each),
         "status": status.ravel(),
@@ -234,13 +311,15 @@ def window_table(
     endpoints: pd.DatetimeIndex,
     *,
     complete: bool = True,
+    listing: Listing | None = None,
 ) -> pd.DataFrame:
     """Compute one window of scores `x` and targets `y` as a table; see `window_arrays`.
 
     `endpoints` holds the timestamp at which each row of `x` has its label end (`NaT` where it
-    has none).
+    has none), and `listing` the rows of each asset's first and last price (by default, every
+    asset is listed throughout).
     """
-    data = WindowData.of(x, y, endpoints)
+    data = WindowData.of(x, y, endpoints, listing)
     return _table([window_arrays(data, config, horizon, start, end, complete=complete)])
 
 
@@ -441,6 +520,8 @@ def evaluate_time_series(
     start: pd.Timestamp,
     end: pd.Timestamp,
     progress: ProgressFactory = silent,
+    *,
+    history: pd.DataFrame | None = None,
 ) -> TimeSeriesEvaluation:
     """Evaluate every asset over time for each horizon in `labels`.
 
@@ -452,6 +533,9 @@ def evaluate_time_series(
         start: Inclusive start of the window.
         end: Exclusive end of the window.
         progress: Progress display for the bootstrap.
+        history: Prices up to `end`, including rows before `start`, which say when each asset
+            is listed: from its first price to its last. `None` treats every asset as listed
+            throughout.
 
     Returns:
         The full-period, monthly, rolling and summary tables and the quantile response.
@@ -465,11 +549,12 @@ def evaluate_time_series(
     step = parse_duration(options.rolling_step)
     endpoints = pd.date_range(start, end, freq=step, inclusive="right")
     positions = {asset: i for i, asset in enumerate(x.columns)}
+    listing = None if history is None else Listing.of(history.reindex(columns=x.columns), grid)
     assets_all, monthly_all, rolling_all, summaries, quantiles = [], [], [], [], []
     for horizon, target in labels.items():
         y = target.reindex(index=grid, columns=x.columns)
         ends = label_endpoints(grid, horizon + config.delay)
-        data = WindowData.of(x, y, ends)
+        data = WindowData.of(x, y, ends, listing)
         assets = _table([window_arrays(data, config, horizon, start, end)])
         months, rolling = [], []
         for month in month_starts:

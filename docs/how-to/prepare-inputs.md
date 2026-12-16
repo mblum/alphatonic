@@ -151,6 +151,12 @@ alphatonic evaluates the assets you give it. If your universe contains only asse
 today, the results can suffer from survivorship bias. alphatonic cannot detect this. Include assets
 that were delisted, with their prices up to the end of trading.
 
+The time-series view judges each asset on the part of a window in which it is listed, from its
+first price to its last, so an asset that lists or delists during the evaluation keeps its IC and
+counts in the universe mean. alphatonic reads listings from the prices. Supply prices from before
+`start` for assets that were already trading: otherwise a gap at the start of the window looks like
+a later listing, not missing data.
+
 A price that turns `NaN` after delisting removes every label that would end after it, so the
 delisting return itself is **not** counted: the worst outcomes drop out of the sample, which is a
 bias of its own. If delistings matter for your strategy, end such an asset's price series with a

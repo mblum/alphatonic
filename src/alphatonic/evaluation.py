@@ -313,6 +313,7 @@ def evaluate(
         panel.start,
         panel.end,
         progress,
+        history=panel.history,
     )
     return Evaluation(
         config=config,
