@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pandas as pd
 
-from alphatonic.config import EvaluationConfig, ReportOptions
+from alphatonic.config import RESIDUAL_TARGETS, EvaluationConfig, ReportOptions
 from alphatonic.report.figures import (
     Spec,
     coverage_figures,
@@ -151,18 +151,49 @@ def _table(
     )
 
 
-def _targets(config: EvaluationConfig) -> str:
-    """Describe the targets of both analyses."""
-    names = {"return": "forward return", "vol_scaled": "vol-scaled return"}
+TARGET_NAMES = {
+    "return": "forward return",
+    "vol_scaled": "vol-scaled return",
+    "residual": "residual return",
+    "residual_vol_scaled": "vol-scaled residual return",
+}
+"""How the tearsheet names each target."""
+
+
+def _scaled(target: str) -> bool:
+    """Whether a target is in units of volatility rather than a return."""
+    return target in ("vol_scaled", "residual_vol_scaled")
+
+
+def _targets(config: EvaluationConfig, benchmark: str | None) -> str:
+    """Describe the targets of both analyses, with the estimates behind them."""
     parts = [("Cross-section", config.target), ("time series", config.time_series.target)]
-    text = " · ".join(f"{analysis}: {names[target]}" for analysis, target in parts)
-    if any(target == "vol_scaled" for _, target in parts):
-        text += f" (EWMA volatility, span {config.vol_span} bars)"
+    text = " · ".join(f"{analysis}: {TARGET_NAMES[target]}" for analysis, target in parts)
+    notes = []
+    if any(_scaled(target) for _, target in parts):
+        notes.append(f"EWMA volatility, span {config.vol_span} bars")
+    if any(target in RESIDUAL_TARGETS for _, target in parts):
+        name = benchmark if benchmark is not None else "the benchmark"
+        notes.append(f"beta to {name}, EWMA span {config.beta_span} bars")
+    if notes:
+        text += f" ({'; '.join(notes)})"
     return text[0].upper() + text[1:]
 
 
 def _units(target: str) -> str:
-    return "σ of horizon volatility" if target == "vol_scaled" else "basis points"
+    return "σ of horizon volatility" if _scaled(target) else "basis points"
+
+
+def _target_text(target: str) -> str:
+    """Name a target and its units, for the line under a table of metrics."""
+    return {
+        "return": "forward return, in basis points (bps)",
+        "vol_scaled": "volatility-scaled forward return, in σ of horizon volatility",
+        "residual": "residual return (forward return minus beta times the benchmark's), in "
+        "basis points (bps)",
+        "residual_vol_scaled": "volatility-scaled residual return, in σ of the residual's "
+        "horizon volatility",
+    }[target]
 
 
 def _return_value(value: float, *, vol_scaled: bool) -> str:
@@ -212,9 +243,7 @@ def _glance(evaluation: Evaluation) -> list[dict[str, Any]]:
         ):
             row = _summary_row(summary, horizon, "spearman")
             cells.append(_estimate(row))
-            spread = _spread(
-                quantiles, horizon, config.quantiles, vol_scaled=target == "vol_scaled"
-            )
+            spread = _spread(quantiles, horizon, config.quantiles, vol_scaled=_scaled(target))
             cells.append(spread)
         rows.append({"label": horizon_label(horizon, evaluation.bar), "cells": cells})
     return rows
@@ -234,7 +263,7 @@ def _metrics(evaluation: Evaluation, *, time_series: bool) -> dict[str, Any]:
     stats = [
         {
             **{m: _summary_row(summary, h, m) for m in ("spearman", "pearson", "cosine")},
-            "spread": _spread(quantiles, h, top, vol_scaled=target == "vol_scaled"),
+            "spread": _spread(quantiles, h, top, vol_scaled=_scaled(target)),
         }
         for h in horizons
     ]
@@ -320,9 +349,7 @@ def _metrics(evaluation: Evaluation, *, time_series: bool) -> dict[str, Any]:
     return {
         "label": "Time-series metrics" if time_series else "Cross-sectional metrics",
         "horizons": [horizon_label(h, evaluation.bar) for h in horizons],
-        "target": "volatility-scaled forward return, in σ of horizon volatility"
-        if target == "vol_scaled"
-        else "forward return, in basis points (bps)",
+        "target": _target_text(target),
         "weighting": "Means weight eligible assets equally."
         if time_series
         else "Means weight usable timestamps equally.",
@@ -475,7 +502,8 @@ def render_tearsheet(
                 frame,
                 unit="Assets" if time_series else "Timestamps",
                 quantiles=config.quantiles,
-                vol_scaled=target == "vol_scaled",
+                vol_scaled=_scaled(target),
+                residual=target in RESIDUAL_TARGETS,
             ),
             identifier,
         )
@@ -497,7 +525,7 @@ def render_tearsheet(
             ts_units=_units(config.time_series.target),
             cs_metrics=_metrics(evaluation, time_series=False),
             ts_metrics=_metrics(evaluation, time_series=True),
-            targets=_targets(config),
+            targets=_targets(config, evaluation.benchmark),
             window=f"{evaluation.start:%Y-%m-%d %H:%M} → {evaluation.end:%Y-%m-%d %H:%M}",
             options=options,
             cs_available=cs_available,

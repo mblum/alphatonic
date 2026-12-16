@@ -197,3 +197,29 @@ def test_hand_authored_record_loaded_by_fresh_study(tmp_path):
     assert len(records) == 1 and records[0].family == "manual"
     assert records[0].metrics["cs.h1.spearman.mean"] == 0.5
     assert study.board().trials.item() == 1
+
+
+def test_benchmark_passes_through_and_enters_the_fingerprint_only_when_given(
+    panel, config, tmp_path
+):
+    x, p = panel
+    benchmark = p["asset0"].rename("BTC")
+    without = _fingerprint(x, p)
+    assert _fingerprint(x, p, None) == without  # trials without one keep their fingerprints
+    with_benchmark = _fingerprint(x, p, benchmark)
+    assert with_benchmark != without
+    assert with_benchmark != _fingerprint(x, p, benchmark * 1.01)
+    assert with_benchmark != _fingerprint(x, p, benchmark.set_axis(p.index + pd.Timedelta(1, "h")))
+    s = Study(tmp_path)
+    residual = config.model_copy(
+        update={"time_series": config.time_series.model_copy(update={"target": "residual"})}
+    )
+    trial = s.evaluate(x, p, residual, signal="a", benchmark=benchmark)
+    assert trial.data_fingerprint == with_benchmark
+    assert s.evaluation(trial.id).benchmark == "BTC"
+    assert "beta to BTC, EWMA span 120 bars" in s.render_tearsheet(trial.id)
+    with pytest.raises(ValueError, match="needs a benchmark"):
+        s.evaluate(x, p, residual, signal="b")
+    with pytest.raises(ValueError, match="used only by the residual targets"):
+        s.evaluate(x, p, config, signal="c", benchmark=benchmark)
+    assert [t.id for t in s.trials()] == [trial.id]  # failed evaluations are not counted

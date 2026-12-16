@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from alphatonic.config import EvaluationConfig
+from alphatonic.config import RESIDUAL_TARGETS, EvaluationConfig
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,12 @@ class Panel:
 
     history: pd.DataFrame
     """Every price before the end of the window, including rows before its start. Only the
-    volatility estimate of `vol_scaled` targets reads the rows before the start."""
+    volatility and beta estimates of the scaled and residual targets read the rows before the
+    start."""
+
+    benchmark: pd.Series | None
+    """The benchmark's prices on the rows of `history`, `NaN` where it has none; `None` without
+    a benchmark."""
 
     start: pd.Timestamp
     """Inclusive start of the window (UTC)."""
@@ -62,35 +67,78 @@ def _numeric(frame: pd.DataFrame, name: str) -> pd.DataFrame:
         raise ValueError(f"{name} must be numeric: {error}") from error
 
 
-def clean_prices(prices: pd.DataFrame) -> pd.DataFrame:
-    """Check a price table and return it with a sorted UTC index and float columns."""
+def clean_prices(prices: pd.DataFrame, name: str = "prices") -> pd.DataFrame:
+    """Check a price table and return it with a sorted UTC index and float columns.
+
+    `name` is how error messages call the table.
+    """
     if not isinstance(prices, pd.DataFrame):
         raise TypeError(
-            "prices must be a DataFrame with one row per bar and one column per asset, "
+            f"{name} must be a DataFrame with one row per bar and one column per asset, "
             f"not {type(prices).__name__}"
         )
     if prices.columns.nlevels != 1:
         raise ValueError(
-            "prices must have one column level (the asset); select a field first, "
+            f"{name} must have one column level (the asset); select a field first, "
             "e.g. market['close']"
         )
-    index = utc_index(prices.index, "prices")
+    index = utc_index(prices.index, name)
     if prices.columns.has_duplicates:
-        raise ValueError("prices has duplicate asset columns")
+        raise ValueError(f"{name} has duplicate asset columns")
     if index.has_duplicates:
-        raise ValueError("prices has duplicate timestamps; each bar needs exactly one row")
+        raise ValueError(f"{name} has duplicate timestamps; each bar needs exactly one row")
     if not index.is_monotonic_increasing:
-        raise ValueError("prices must be sorted by time; call sort_index() first")
-    frame = _numeric(prices, "prices").set_axis(index, axis=0)
+        raise ValueError(f"{name} must be sorted by time; call sort_index() first")
+    frame = _numeric(prices, name).set_axis(index, axis=0)
     values = frame.to_numpy()
     if np.isinf(values).any():
-        raise ValueError("prices must be finite; use NaN for a missing price")
+        raise ValueError(f"{name} must be finite; use NaN for a missing price")
     if (values <= 0).any():
         raise ValueError(
-            "prices must be positive because returns are ratios; "
-            "mask other values with NaN, e.g. prices.where(prices > 0)"
+            f"{name} must be positive because returns are ratios; "
+            f"mask other values with NaN, e.g. {name}.where({name} > 0)"
         )
     return frame
+
+
+def clean_benchmark(benchmark: pd.Series) -> pd.Series:
+    """Check a benchmark's prices as `clean_prices` checks a table, and return them as floats.
+
+    The name of the Series is kept.
+    """
+    if not isinstance(benchmark, pd.Series):
+        raise TypeError(
+            "benchmark must be a Series of the benchmark's prices indexed by timestamp, not "
+            f"{type(benchmark).__name__}; select one column of a table, e.g. prices['BTC']"
+        )
+    frame = clean_prices(benchmark.to_frame(name="benchmark"), "benchmark")
+    cleaned = frame["benchmark"]
+    # An attribute, not rename(), which would read a callable or a mapping as an index mapper.
+    cleaned.name = benchmark.name
+    return cleaned
+
+
+def check_benchmark(config: EvaluationConfig, given: bool) -> None:
+    """Refuse a residual target without a benchmark, and a benchmark that no target would use.
+
+    Raises:
+        ValueError: If a target is residual and no benchmark is given, or the other way round.
+    """
+    targets = {"target": config.target, "time_series.target": config.time_series.target}
+    residual = [
+        f"{option}={kind!r}" for option, kind in targets.items() if kind in RESIDUAL_TARGETS
+    ]
+    if residual and not given:
+        raise ValueError(
+            f"{' and '.join(residual)} needs a benchmark: pass benchmark=, a Series of the "
+            "benchmark's prices on the same bars as prices"
+        )
+    if given and not residual:
+        raise ValueError(
+            "a benchmark is used only by the residual targets, and neither target nor "
+            "time_series.target is one; choose 'residual' or 'residual_vol_scaled', or leave "
+            "out the benchmark"
+        )
 
 
 def clean_factor(factor: pd.DataFrame | pd.Series) -> pd.DataFrame:
@@ -142,19 +190,26 @@ def clean_factor(factor: pd.DataFrame | pd.Series) -> pd.DataFrame:
 
 
 def prepare(
-    factor: pd.DataFrame | pd.Series, prices: pd.DataFrame, config: EvaluationConfig
+    factor: pd.DataFrame | pd.Series,
+    prices: pd.DataFrame,
+    config: EvaluationConfig,
+    benchmark: pd.Series | None = None,
 ) -> Panel:
-    """Align `factor` with `prices` on the evaluation window of `config`.
+    """Align `factor` and `benchmark` with `prices` on the evaluation window of `config`.
 
     The grid is the rows of `prices` inside `[start, end)`. Prices at or after `end` are dropped,
     so no label can end beyond the window, and factor rows outside the window are ignored.
-    Assets without prices are dropped with a warning.
+    Assets without prices are dropped with a warning. The benchmark is read on the rows of
+    `prices`: a row it lacks is a missing price, and its other rows are ignored.
 
     Raises:
         ValueError: If a table is malformed, the factor has scores on timestamps without prices,
-            or the window contains no bars.
+            the window contains no bars, a residual target has no benchmark or a benchmark no
+            residual target, or the benchmark has no price in the window.
     """
+    check_benchmark(config, benchmark is not None)
     prices = clean_prices(prices)
+    market = None if benchmark is None else clean_benchmark(benchmark)
     wide = clean_factor(factor)
     unpriced = ~wide.columns.isin(prices.columns)
     if len(unpriced) and unpriced.all():
@@ -203,10 +258,19 @@ def prepare(
         )
     steps = grid.to_series().diff().dropna()
     bar = steps.iloc[0] if len(steps) and steps.nunique() == 1 else None
+    history = prices.loc[prices.index < end]
+    if market is not None:
+        market = market.reindex(history.index)
+        if not market.loc[grid].notna().any():
+            raise ValueError(
+                f"the benchmark has no price on the bars of prices in the window [{start}, {end}); "
+                "give it prices at the same timestamps as prices"
+            )
     return Panel(
         factor=wide.reindex(index=grid, columns=prices.columns),
         prices=prices.loc[grid],
-        history=prices.loc[prices.index < end],
+        history=history,
+        benchmark=market,
         start=start,
         end=end,
         bar=bar,

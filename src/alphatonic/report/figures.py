@@ -252,18 +252,25 @@ def coverage_figures(periods: pd.DataFrame, bar: pd.Timedelta | None) -> dict[st
 
 
 def quantile_figure(
-    frame: pd.DataFrame, *, unit: str, quantiles: int, vol_scaled: bool = False
+    frame: pd.DataFrame,
+    *,
+    unit: str,
+    quantiles: int,
+    vol_scaled: bool = False,
+    residual: bool = False,
 ) -> Spec:
     """Specify the mean target of each score bucket, one panel per horizon.
 
     Returns are drawn in basis points; vol-scaled returns in multiples of the volatility of a
-    return over the horizon. A mean return grows with the horizon, so each horizon has its own
-    panel and its own y scale: on a shared scale the longest horizon would flatten the others.
+    return over the horizon. `residual` names the target a residual return. A mean return grows
+    with the horizon, so each horizon has its own panel and its own y scale: on a shared scale
+    the longest horizon would flatten the others.
     """
+    kind = "residual return" if residual else "return"
     scale, tip, axis, suffix = (
-        (1, ".3f", "Mean vol-scaled return (σ)", " σ")
+        (1, ".3f", f"Mean vol-scaled {kind} (σ)", " σ")
         if vol_scaled
-        else (10000, ".2f", "Mean forward return (bps)", " bps")
+        else (10000, ".2f", f"Mean {'residual' if residual else 'forward'} return (bps)", " bps")
     )
     buckets = list(range(1, quantiles + 1))
     groups = list(frame.groupby("horizon"))

@@ -97,6 +97,36 @@ raw = evaluate(factor, prices, horizons=[1], time_series={"target": "return"})
 `target="vol_scaled"` gives a risk-adjusted IC. `vol_span` sets the span of the volatility estimate
 (60 bars by default).
 
+### Remove market exposure
+
+To ask whether a signal says more than "the market will rise", such as bitcoin for crypto assets or
+the index for equities, use a residual target and pass the benchmark's prices as `benchmark`, a
+Series on the same bars as `prices`. This example uses an equal-weighted index of twenty demo
+assets:
+
+```python
+coins, coin_prices = synthetic_market(n_assets=20, n_bars=1500, freq="h", seed=4)
+index = coin_prices.div(coin_prices.iloc[0]).mean(axis=1).rename("equal-weighted index")
+residual = evaluate(
+    coins,
+    coin_prices,
+    benchmark=index,
+    horizons=[1],
+    time_series={"target": "residual_vol_scaled"},
+)
+print(residual.time_series.summary.query("method == 'spearman'")[["horizon", "n_assets", "mean"]])
+print(residual.beta.iloc[-1].round(2).head())  # each asset's beta at the last bar
+```
+
+`residual` subtracts each asset's ex-ante beta times the benchmark's return over the label's bars;
+`residual_vol_scaled` divides that by the volatility of the asset's residual, as `vol_scaled` does
+for the return. Either works for `target` too. `beta_span` (120 bars) and `beta_min_bars` (40) set
+the beta estimate; supply prices from before `start` so that the first bars have a beta, about 60
+bars for `residual_vol_scaled`. A benchmark missing on a row is a missing price there, and makes the
+targets that span that row missing. `evaluate` refuses a residual target without a benchmark, and a
+benchmark without a residual target. [Residual targets](../explanation/targets-and-scaling.md#residual-targets)
+explains the estimate and what it does not remove.
+
 ## Read the time-series cosine
 
 Next to Spearman and Pearson, the time-series view reports the **cosine**, a correlation that does

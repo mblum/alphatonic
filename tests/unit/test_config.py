@@ -22,6 +22,8 @@ HOUR = 3_600 * 10**9
             ("target", "bad"),
             ("vol_span", 1),
             ("vol_min_bars", 1),
+            ("beta_span", 1),
+            ("beta_min_bars", 1),
             ("start", "NaT"),
             ("end", "NaT"),
         ]
@@ -126,3 +128,15 @@ def test_coercion_utc_window_and_presets():
             TimeSeriesOptions.for_bars(threshold + pd.Timedelta(delta, "ns")).min_pairs == expected
         )
     assert TimeSeriesOptions.for_bars("1D", min_pairs=77).min_pairs == 77
+
+
+def test_residual_targets_accepted_by_both_analyses_with_documented_beta_defaults():
+    for target in ["residual", "residual_vol_scaled"]:
+        config = EvaluationConfig(target=target, time_series={"target": target})
+        assert config.target == config.time_series.target == target
+    config = EvaluationConfig()
+    assert (config.beta_span, config.beta_min_bars) == (120, 40)
+    # A configuration saved before the beta options existed loads with their defaults.
+    stored = config.model_dump(mode="json")
+    del stored["beta_span"], stored["beta_min_bars"]
+    assert EvaluationConfig.model_validate(stored) == config

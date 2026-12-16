@@ -199,7 +199,8 @@ class Trial(BaseModel):
     """Spacing of the bars in seconds if regular, otherwise `None`."""
 
     data_fingerprint: str | None = None
-    """SHA-256 of the factor and price tables evaluated."""
+    """SHA-256 of the factor and price tables evaluated, and of the benchmark when there was
+    one."""
 
     versions: dict[str, str | None] = Field(default_factory=dict)
     """Versions of alphatonic and of whatever the caller names, such as its own code."""
@@ -319,6 +320,7 @@ class Study:
         versions: dict[str, str | None] | None = None,
         note: str | None = None,
         report: bool = False,
+        benchmark: pd.Series | None = None,
         progress: ProgressFactory = silent,
         **options: Any,
     ) -> Trial:
@@ -345,6 +347,8 @@ class Study:
             report: Also write the tearsheet into the trial's directory. By default it is not
                 stored, because it can be as large as the compressed tables; draw it from them with
                 [`render_tearsheet`][alphatonic.Study.render_tearsheet] or the server.
+            benchmark: The benchmark's prices, for the `residual` targets, as for
+                `alphatonic.evaluate`. When given, it enters the trial's data fingerprint.
             progress: A progress display; see `alphatonic.progress`.
             **options: Fields of `EvaluationConfig`, instead of `config`.
 
@@ -373,7 +377,7 @@ class Study:
             if end is not None and end > data_end:
                 end = data_end
         config = config.model_copy(update={"start": start, "end": end})
-        result = evaluate(factor, prices, config, progress=progress)
+        result = evaluate(factor, prices, config, benchmark=benchmark, progress=progress)
 
         created = datetime.now(UTC)
         trial = Trial(
@@ -391,7 +395,7 @@ class Study:
             delay=config.delay,
             assets=_assets(result),
             bar_seconds=None if result.bar is None else result.bar.total_seconds(),
-            data_fingerprint=_fingerprint(factor, prices),
+            data_fingerprint=_fingerprint(factor, prices, benchmark),
             versions={"alphatonic": _version(), **(versions or {})},
             context=context or {},
             note=note,
@@ -729,10 +733,17 @@ def _assets(result: Evaluation) -> list[str]:
     return [str(asset) for asset in dict.fromkeys(result.time_series.assets["asset"])]
 
 
-def _fingerprint(factor: pd.DataFrame | pd.Series, prices: pd.DataFrame) -> str:
-    """Return a SHA-256 over the tables' values, indexes and column labels."""
+def _fingerprint(
+    factor: pd.DataFrame | pd.Series, prices: pd.DataFrame, benchmark: pd.Series | None = None
+) -> str:
+    """Return a SHA-256 over the tables' values, indexes and column labels.
+
+    The benchmark enters only when given, so trials without one keep the fingerprints that
+    earlier versions recorded for the same data.
+    """
     digest = hashlib.sha256()
-    for table in (factor, prices):
+    tables = (factor, prices) if benchmark is None else (factor, prices, benchmark)
+    for table in tables:
         digest.update(pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes())
         if isinstance(table, pd.DataFrame):
             digest.update(np.asarray(table.columns, dtype=str).tobytes())

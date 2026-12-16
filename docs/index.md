@@ -11,7 +11,9 @@ does not build factors, neutralise exposures, construct portfolios or simulate c
 Close-to-close labels do not establish that a trade could execute at the observed price.
 
 A high IC can reflect sector or other common exposures rather than skill beyond a benchmark.
-Neutralise scores before evaluating if that is the research question. The
+Neutralise scores before evaluating if that is the research question, or use a
+[residual target](explanation/targets-and-scaling.md#residual-targets) to take one benchmark's part
+out of each return. The
 [timing and static split](explanation/targets-and-scaling.md#timing-and-average-exposure) helps
 interpret average exposure, while [signal persistence](explanation/signal-persistence.md#why-score-changes-are-not-turnover)
 describes score changes rather than traded turnover. A study records trials and a holdout boundary,

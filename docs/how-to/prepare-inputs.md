@@ -62,6 +62,15 @@ IC](../explanation/targets-and-scaling.md#signal-scaling).
   Calendar months, used by the monthly time-series view, are UTC calendar months.
 - **Inputs are never modified.** Nothing is forward-filled or interpolated.
 
+## A benchmark for residual targets
+
+The residual targets need a third input, `benchmark=`: a `Series` of the benchmark's prices, such as
+a market index or the bitcoin price, validated like a column of `prices`. It is aligned to the rows
+of `prices`: a bar the benchmark lacks is a missing price, and benchmark rows between or beyond the
+bars are ignored. Give it the same timestamps as `prices`, sampled the same way (the same close), or
+the betas will be biased towards zero. Its `name` appears in the tearsheet. See [remove market
+exposure](configure-evaluation.md#remove-market-exposure).
+
 ## Choose the evaluation window
 
 By default the window starts at the first finite score for a priced asset, or the first price row if
@@ -79,7 +88,8 @@ print(result.start, result.end)
 
 `start` is inclusive and `end` is exclusive. Prices at or after `end` are **ignored**, so no label
 can look past the window: the last `delay + horizon` bars before `end` simply have no label. Prices
-before `start` are used to estimate volatility for `vol_scaled` targets. Scores before `start` do
+before `start` are used to estimate volatility for the vol-scaled targets and betas for the residual
+targets. Scores before `start` do
 not enter the evaluation.
 
 For a holdout, set `start` to its first timestamp. Compute each score using only information
@@ -165,6 +175,7 @@ price; account for that outcome separately when assessing the strategy.
 - Gaps are `NaN`, not forward-filled values and not missing rows (on 24/7 markets).
 - The universe includes assets that disappeared.
 - Prices start early enough to warm up the volatility estimate of vol-scaled targets (20 bars
-  by default), or you accept a shorter first window.
+  by default) and the beta of residual targets (40 bars, 60 for `residual_vol_scaled`), or you
+  accept a shorter first window.
 - For the time-series cosine, a score of zero means no position.
 - You decided the window and any holdout **before** looking at results.

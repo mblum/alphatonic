@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from alphatonic import Evaluation
+from alphatonic import Evaluation, evaluate
 from tests.support.assertions import same_frame
 
 DATA = Path(__file__).parents[1] / "data" / "evaluations"
@@ -27,7 +27,7 @@ def test_roundtrip_every_table_metadata_and_deterministic_gzip(result, tmp_path)
     json.dumps(loaded.to_dict(), allow_nan=False)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_immutable_historical_evaluations_readable(version):
     result = Evaluation.load(DATA / f"v{version}")
     assert result.periods.n_pairs.tolist() == [3, 0]
@@ -36,6 +36,38 @@ def test_immutable_historical_evaluations_readable(version):
     assert result.time_series is None and result.persistence is None
     if version == 1:
         assert result.config.target == result.config.time_series.target == "return"
+    if version < 6:
+        # Before format 6 there were no residual targets: the beta options take their defaults.
+        assert (result.config.beta_span, result.config.beta_min_bars) == (120, 40)
+        assert result.benchmark is None
+    else:
+        assert result.config.target == "residual"
+        assert result.config.time_series.target == "residual_vol_scaled"
+        assert (result.config.beta_span, result.config.beta_min_bars) == (60, 20)
+        assert result.benchmark == "BTC"
+
+
+def test_residual_evaluation_round_trip_keeps_options_and_benchmark_name(panel, config, tmp_path):
+    factor, prices = panel
+    config = config.model_copy(
+        update={
+            "target": "residual_vol_scaled",
+            "beta_span": 30,
+            "beta_min_bars": 10,
+            "time_series": config.time_series.model_copy(update={"target": "residual"}),
+        }
+    )
+    result = evaluate(factor, prices, config, benchmark=prices["asset2"].rename("BTC-USD"))
+    result.save(tmp_path)
+    metadata = json.loads((tmp_path / "evaluation.json").read_text())
+    assert metadata["format_version"] == 6 and metadata["benchmark"] == "BTC-USD"
+    loaded = Evaluation.load(tmp_path)
+    assert loaded.config == config and loaded.benchmark == "BTC-USD"
+    assert loaded.beta is None and loaded.residual_volatility is None
+    same_frame(loaded.time_series.summary, result.time_series.summary)
+    assert loaded.to_dict()["benchmark"] == "BTC-USD"
+    unnamed = evaluate(factor, prices, config, benchmark=prices["asset2"].rename(None))
+    assert unnamed.benchmark is None and unnamed.to_dict()["benchmark"] is None
 
 
 def test_metadata_errors_missing_tables_fallback_and_compressed_preference(result, tmp_path):

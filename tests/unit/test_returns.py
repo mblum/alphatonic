@@ -2,7 +2,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphatonic.returns import bar_volatility, forward_returns, label_endpoints, scale_by_volatility
+from alphatonic.returns import (
+    bar_beta,
+    bar_volatility,
+    forward_returns,
+    label_endpoints,
+    residual_returns,
+    residual_volatility,
+    scale_by_volatility,
+)
+from tests.support import oracles
 from tests.support.assertions import same_numbers
 from tests.support.oracles import returns, volatility
 
@@ -152,3 +161,128 @@ def test_volatility_overflow_masks():
     tiny = pd.DataFrame([1e-300, 1e300, 2e300])
     assert np.isnan(forward_returns(tiny, 1).iloc[0, 0])
     assert bar_volatility(tiny, 3, 2).isna().all().all()
+
+
+# Benchmark returns 0.1, -0.1, 0.2, -0.1, 0.05 and asset returns 0.2, -0.1, 0.4, -0.1, 0.1. With
+# span 3 a bar k rows back weighs 0.5 ** k. Row 2 has two pairs, so its weighted line is the line
+# through them: slope 0.3 / 0.2 = 1.5. Row 3 adds (0.2, 0.4): the weighted means are 0.1 and
+# 0.4 / 1.75, the weighted covariance 0.05 and the variance 0.03, so the slope is 5/3. Rows 4 and
+# 5 work out to 167/101 and 19/12 in the same way.
+BENCHMARK = [100.0, 110.0, 99.0, 118.8, 106.92, 112.266]
+ASSET = [100.0, 120.0, 108.0, 151.2, 136.08, 149.688]
+
+
+def _pair(asset, benchmark):
+    index = pd.date_range("2024-01-01", periods=len(asset), freq="D", tz="UTC")
+    return pd.DataFrame({"a": asset}, index=index), pd.Series(benchmark, index=index, name="b")
+
+
+def test_beta_is_the_weighted_slope_known_at_each_bar_after_its_warm_up():
+    prices, benchmark = _pair(ASSET, BENCHMARK)
+    beta = bar_beta(prices, benchmark, span=3, min_bars=2)["a"]
+    expected = [np.nan, np.nan, 1.5, 5 / 3, 167 / 101, 19 / 12]
+    same_numbers(beta.to_numpy(), np.array(expected))
+    # Ex ante: changing the last price changes only the last estimate.
+    changed = prices.copy()
+    changed.iloc[-1] *= 1.5
+    same_numbers(bar_beta(changed, benchmark, 3, 2)["a"].iloc[:-1], beta.iloc[:-1])
+    assert beta.to_numpy() == pytest.approx(
+        oracles.beta(ASSET, BENCHMARK, 3, 2), rel=1e-12, nan_ok=True
+    )
+
+
+# Span 9 and min_bars=2, as for the volatility above: the pairs that moved need a weight of 1.8.
+STILL = [*MOVING, 120.0, 120.0, 120.0, 120.0, 126.0, 120.0]
+GAP = [*MOVING, np.nan, np.nan, np.nan, np.nan, 125.0, 120.0, 126.0]
+OTHER = [100.0, 104.0, 101.0, 107.0, 115.0, 112.0, 118.0, 113.0, 119.0, 116.0, 121.0, 117.0, 123.0]
+
+
+@pytest.mark.parametrize(
+    ("asset", "benchmark", "available"),
+    [
+        # The benchmark is unchanged on rows 6 to 9: those pairs add no weight, as in
+        # test_volatility_unchanged_prices_expire_like_a_gap.
+        (OTHER[:12], STILL, [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1]),
+        # The asset is unchanged instead: the same rule.
+        (STILL, OTHER[:12], [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1]),
+        # The asset has no prices on rows 6 to 9: no pairs on rows 6 to 10, as in
+        # test_volatility_gap_carries_estimate_only_while_recent_returns_outweigh_it.
+        (GAP, OTHER, [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1]),
+        # The benchmark has the gap: the same.
+        (OTHER, GAP, [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1]),
+    ],
+    ids=["unchanged-benchmark", "unchanged-asset", "asset-gap", "benchmark-gap"],
+)
+def test_beta_needs_recent_pairs_that_both_moved(asset, benchmark, available):
+    prices, market = _pair(asset, benchmark)
+    beta = bar_beta(prices, market, span=9, min_bars=2)["a"].to_numpy()
+    assert np.isfinite(beta).astype(int).tolist() == available
+    assert beta == pytest.approx(oracles.beta(asset, benchmark, 9, 2), rel=1e-12, nan_ok=True)
+    if np.isnan(asset[6]) or np.isnan(benchmark[6]):
+        # No new pair: the estimate carries forward (to rounding in the weights' update).
+        assert beta[6] == pytest.approx(beta[5], rel=1e-12)
+        assert beta[7] == pytest.approx(beta[5], rel=1e-12)
+    else:
+        assert beta[6] != beta[5]  # a pair that did not move still enters the estimate
+
+
+def test_beta_follows_the_oracle_with_heavy_tails_gaps_and_unchanged_prices():
+    rng = np.random.default_rng(12)
+    market = 0.01 * rng.standard_t(3, 400)
+    market[150:170] = 0
+    asset = 1.3 * market + 0.01 * rng.standard_t(3, 400)
+    asset[250:270] = 0
+    benchmark = 100 * np.cumprod(1 + market)
+    benchmark[300:350] = np.nan  # longer than the estimate carries forward
+    prices = 100 * np.cumprod(1 + asset)
+    prices[60:65] = np.nan
+    frame, series = _pair(prices, benchmark)
+    beta = bar_beta(frame, series)["a"].to_numpy()
+    assert np.isnan(beta[:40]).all() and np.isfinite(beta[40:300]).all()
+    assert np.isnan(beta[350:]).any()
+    assert beta == pytest.approx(oracles.beta(prices, benchmark, 120, 40), rel=1e-9, nan_ok=True)
+
+
+def test_benchmark_among_the_assets_has_beta_one_and_a_residual_of_exactly_zero():
+    rng = np.random.default_rng(3)
+    benchmark = 100 * np.cumprod(1 + 0.01 * rng.standard_normal(150))
+    benchmark[70:75] = np.nan
+    prices, market = _pair(benchmark, benchmark)
+    beta = bar_beta(prices, market)
+    assert beta["a"].notna().sum() > 50
+    assert (beta["a"].dropna() == 1.0).all()
+    labels = forward_returns(prices, 5, 1)
+    residual = residual_returns(labels, forward_returns(market.to_frame(), 5, 1)["b"], beta)
+    assert residual["a"].notna().sum() > 50 and (residual["a"].dropna() == 0.0).all()
+    # Its one-bar residuals are all zero, so their volatility has no estimate.
+    assert residual_volatility(prices, market, beta).isna().all().all()
+
+
+def test_residual_returns_are_missing_where_any_input_is():
+    returns = pd.DataFrame({"a": [0.1, 0.2, np.nan, 0.4, 0.5, 1e308]})
+    benchmark = pd.Series([0.05, np.nan, 0.1, 0.2, 0.0, -1e308])
+    beta = pd.DataFrame({"a": [2.0, 1.0, 1.0, np.nan, 3.0, 10.0]})
+    same_numbers(
+        residual_returns(returns, benchmark, beta).to_numpy(),
+        np.array([[0.0], [np.nan], [np.nan], [np.nan], [0.5], [np.nan]]),
+    )
+
+
+def test_residual_volatility_uses_the_beta_known_before_each_bar():
+    # Residuals of the example above: row 3 is 0.4 - 1.5 * 0.2 = 0.1 and row 4 is
+    # -0.1 - 5/3 * -0.1 = 1/15; row 2 has none, because row 1 has no beta. Two values weighted
+    # 0.5 and 1 have the unbiased weighted standard deviation |difference| / sqrt(2).
+    prices, benchmark = _pair(ASSET, BENCHMARK)
+    beta = bar_beta(prices, benchmark, span=3, min_bars=2)
+    vol = residual_volatility(prices, benchmark, beta, span=3, min_bars=2)["a"].to_numpy()
+    assert np.isnan(vol[:4]).all()
+    assert vol[4] == pytest.approx((0.1 - 1 / 15) / np.sqrt(2), rel=1e-12)
+    expected = oracles.residual_volatility(ASSET, BENCHMARK, beta["a"].tolist(), 3, 2)
+    assert vol == pytest.approx(expected, rel=1e-12, nan_ok=True)
+    # The residual target of row 4 over one bar: 0.1 - 167/101 * 0.05 = 7/404, in units of vol.
+    label = residual_returns(
+        forward_returns(prices, 1), forward_returns(benchmark.to_frame(), 1)["b"], beta
+    )
+    scaled = scale_by_volatility(label, pd.DataFrame({"a": vol}, index=label.index), 1)["a"]
+    assert label["a"].iloc[4] == pytest.approx(7 / 404, rel=1e-12)
+    assert scaled.iloc[4] == pytest.approx(52.5 * np.sqrt(2) / 101, rel=1e-12)

@@ -28,7 +28,7 @@ alphatonic's, and need not match another package's defaults.
 
 The rows of the price table are the **bars**. A horizon of `h` is `h` rows. The evaluation window is
 `[start, end)` in UTC: scores and their return labels must lie inside it. Prices before `start` may
-be used to estimate volatility; prices at or after `end` never enter a label.
+be used to estimate volatility and beta; prices at or after `end` never enter a label.
 
 Counting rows keeps the calculation free of market-specific calendars: business-day tables,
 24/7 hourly grids and irregular rebalance dates follow the same rule. A missing *row* therefore
@@ -55,6 +55,23 @@ Each analysis correlates scores with a target derived from the forward-return la
 [target definitions](targets-and-scaling.md#volatility-scaled-targets) explain raw and
 volatility-scaled returns, their defaults and when a missing volatility estimate makes a target
 missing: at the start, across gaps and while prices are unchanged.
+
+The [residual targets](targets-and-scaling.md#residual-targets) subtract a benchmark's part of the
+label, so that a score that only forecasts the benchmark (bitcoin for crypto assets, an index for
+equities) has no time-series IC. For a score at row `t`,
+
+$$
+\text{residual}_t = \text{label}_t - \hat\beta_t\,\text{label}^{b}_t,
+$$
+
+where $\text{label}^{b}_t$ is the benchmark's forward return over the same bars, under the same
+rule for gaps, and $\hat\beta_t$ is the slope of an exponentially weighted regression of the
+asset's one-bar returns on the benchmark's up to row `t` (span `beta_span`, 120 bars by default).
+The beta uses no later price. A missing beta or benchmark return makes the target missing, never
+zero. `residual_vol_scaled` divides the residual by the ex-ante volatility of the asset's one-bar
+residual times $\sqrt{h}$. A simulation in `tests/statistical/test_calibration.py` checks that a
+score that only times the benchmark is rejected at about the nominal rate under both residual
+targets, and that the beta is unbiased after its warm-up.
 
 ## Cross-sectional evaluation
 
@@ -129,10 +146,10 @@ and rolling estimates remain descriptive; their dispersion is not uncertainty fo
 
 Score buckets (`quantiles`, default 5) are formed from average ranks within each timestamp
 (cross-sectional) or within each eligible asset's full sample (time series), and average each
-analysis's target: returns, or vol-scaled returns in multiples of $\hat\sigma \sqrt{h}$. Tied scores share
-a bucket, and empty buckets stay missing. In the report, buckets are averaged with equal weight per
-timestamp or per asset. They are retrospective: they describe what happened in the sample and are
-not trading thresholds.
+analysis's target: returns or residual returns, or their vol-scaled versions in multiples of
+$\hat\sigma \sqrt{h}$. Tied scores share a bucket, and empty buckets stay missing. In the report,
+buckets are averaged with equal weight per timestamp or per asset. They are retrospective: they
+describe what happened in the sample and are not trading thresholds.
 
 ## Related explanations
 
