@@ -19,6 +19,6 @@ def test_study_saved_tables_reload_and_report(panel, config, tmp_path):
     page = render_board(
         fresh, horizon="1", sort="cs_ic", order="desc", signal="Signal", show=["cs", "testing"]
     )
-    assert trial.id in page and "p × trials" in page and "Signal" in page
+    assert trial.id in page and "Adjusted p" in page and "Signal" in page
     assert "Signal" in render_board(fresh, sort="invalid", horizon="invalid")
     assert trial.id not in render_board(fresh, signal="absent")

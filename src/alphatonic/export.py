@@ -17,8 +17,14 @@ import numpy as np
 import pandas as pd
 
 FORMAT_VERSION: Final = 1
-"""Version of the layout of both documents. Fields may be added within a version; a change that
-renames, removes or reinterprets one increments it."""
+"""Version of the layout of the evaluation document. Fields may be added within a version; a
+change that renames, removes or reinterprets one increments it."""
+
+STUDY_FORMAT_VERSION: Final = 2
+"""Version of the layout of the study document, under the same rule. Version 2 adjusts the
+p-values `adjusted_p`, `ts_adjusted_p` and `ts_cosine_adjusted_p` for the family's comparisons
+(trials, horizons and tests) and for a declared primary test; version 1 multiplied them by the
+family's trials."""
 
 Json = None | bool | int | float | str | list["Json"] | dict[str, "Json"]
 """A value `json.dumps` writes as it is."""
@@ -95,4 +101,4 @@ def _column(series: pd.Series) -> list[Json]:
     return [jsonable(value) for value in series.astype(object)]
 
 
-__all__ = ["FORMAT_VERSION", "Json", "columns", "jsonable"]
+__all__ = ["FORMAT_VERSION", "STUDY_FORMAT_VERSION", "Json", "columns", "jsonable"]

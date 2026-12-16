@@ -6,6 +6,38 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Adjusted p-values are larger unless a primary test was declared.** `adjusted_p`,
+  `ts_adjusted_p` and `ts_cosine_adjusted_p` (on the board, in `Study.to_dict()` and
+  `/study.json`, in the list of trials and in `alphatonic list`) now count every horizon and test a
+  trial offers, not only the family's trials: each p-value is multiplied by `comparisons`, the
+  family's trials times the trial's horizons times 3, at most 1. A family of 10 trials evaluated at
+  three horizons multiplies by 90 where it multiplied by 10. The old count was right only for a
+  researcher who had fixed one horizon and one test in advance; reading every cell and keeping the
+  best makes more comparisons than it counted. To keep the smaller multiplier for the horizon and
+  test you choose before a family's first trial, declare them with `Study.declare`. The study
+  document of `Study.to_dict()` and `/study.json` is now format version 2.
+- The list of trials heads the adjusted p-values "Adjusted p" instead of "p × trials", its first
+  tile is the lowest adjusted p-value, and the overview shows the comparisons beside the trials.
+- `Study.unreadable` also lists declarations that cannot be read; their families count as
+  undeclared.
+
+### Added
+
+- `Study.declare(family, horizon=..., test=...)` declares a family's primary test, one horizon and
+  one of `cs`, `ts` or `ts_cosine`, before the family's first trial. Its p-value is multiplied by
+  the family's trials alone. Every other p-value of a trial is multiplied by the comparisons and is
+  never below the trial's adjusted primary p-value, so the best of the other horizons and tests
+  cannot stand in for a primary test that failed. A declaration is saved in the study's
+  `declarations/` directory and never replaced, and `Study.evaluate` refuses a trial of a declared
+  family that lacks its horizon. `Study.declarations()` returns them as `Declaration` records.
+- The board's columns `comparisons`, `primary` (the declared test, on rows at its horizon) and
+  `primary_adjusted_p`, also in `Study.to_dict()`, whose `families` give each family's declared
+  primary test. The list of trials tags a row at its family's declared horizon with its primary
+  test and shows the comparisons and the primary p-value; each row's details, the "Trials" line of
+  tearsheets and `alphatonic list` name the primary test.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

@@ -138,7 +138,10 @@ not trading thresholds.
 
 <span id="trials-and-the-holdout"></span>
 [Trials, selection and the holdout](research-validity.md) explains how the research process
-changes the interpretation of an evaluation, including trial counts and chronological boundaries.
+changes the interpretation of an evaluation, including chronological boundaries and how a study
+adjusts p-values: for the comparisons a family offers (its trials times each trial's horizons
+times the three tests), or, for a primary test declared before the family's first trial, for its
+trials alone, with the other cells gated behind it.
 
 <span id="interpretation-and-limitations"></span>
 [Dependence and uncertainty](inference.md#assumptions-and-failure-modes) covers inferential

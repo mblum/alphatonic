@@ -1,8 +1,9 @@
 # Keep every trial in a study
 
 Use a `Study` to keep related experiments in one directory. It saves each completed trial, counts
-variants of the same idea and reports cross-sectional p-values adjusted for that count. You can also
-reserve a holdout period and track how often you evaluate it.
+variants of the same idea and reports p-values adjusted for every variant, horizon and test you
+could have picked from. You can declare the horizon and test that will decide before the first
+trial, reserve a holdout period and track how often you evaluate it.
 
 Evaluating needs no extra. Browsing the trials and drawing their tearsheets needs the `report`
 extra. A study stores tables and records; it draws a tearsheet from the tables when you ask for one,
@@ -49,16 +50,19 @@ code's version next to alphatonic's.
 
 ```python
 board = study.board()
-print(board[["parameters", "cs_ic", "cs_z", "cs_p", "adjusted_p", "trials"]].round(4))
+print(board[["parameters", "cs_ic", "cs_z", "cs_p", "adjusted_p", "comparisons"]].round(4))
 ```
 
-`trials` counts the trials of the same family, across all parameters and both samples, and
-`adjusted_p` is `cs_p` times that count, at most 1: Bonferroni's correction. `ts_adjusted_p` and
-`ts_cosine_adjusted_p` do the same for the time-series p-values `ts_p` and `ts_cosine_p`. Use the
-adjusted values when comparing trials within a family. This correction covers the recorded trial
-count, not every horizon, metric or unrecorded choice you may have inspected. A trial's family is
-its signal's name unless you name one; give variants of one idea a common family so that they are
-counted together:
+`trials` counts the trials of the same family, across all parameters and both samples. Each trial
+also offers a p-value at each of its horizons for each of three tests (`cs_p`, `ts_p` and
+`ts_cosine_p`), and reading them all to keep the best is a comparison each. `comparisons` counts
+them: the family's trials times the trial's horizons times 3, here 3 × 1 × 3 = 9. `adjusted_p` is
+`cs_p` times `comparisons`, at most 1, and `ts_adjusted_p` and `ts_cosine_adjusted_p` do the same
+for `ts_p` and `ts_cosine_p`: Bonferroni's correction over every cell you could have picked. Use the
+adjusted values when comparing trials within a family. The correction covers the recorded trials,
+horizons and tests, not asset subsets, date ranges or other choices you made outside the study. A
+trial's family is its signal's name unless you name one; give variants of one idea a common family
+so that they are counted together:
 
 ```python
 study.evaluate(
@@ -76,6 +80,51 @@ print(study.board()["trials"].tolist())
 The count is a lower bound on what you tried: variants you ran outside the study, or dropped before
 evaluating them, are not in it. Never delete a trial's directory to tidy up; removing the failures
 makes the survivors look better than they are.
+
+## Declare the primary test before the first trial
+
+If you know before the first trial which horizon and which test will decide whether an idea works,
+declare them. The board then multiplies that one p-value by the family's trials, instead of by its
+comparisons:
+
+```python
+study.declare("breakout", horizon=5, test="cs")
+for lookback in (10, 20):
+    study.evaluate(
+        prices / prices.rolling(lookback).max() - 1,
+        prices,
+        signal="breakout",
+        parameters={"lookback": lookback},
+        horizons=[1, 5],
+        time_series={"bootstrap_samples": 0},
+    )
+board = study.board(5)
+columns = ["cs_p", "adjusted_p", "ts_p", "ts_adjusted_p", "primary"]
+print(board.loc[board["family"] == "breakout", columns].round(4).to_string())
+```
+
+`test` is `cs`, `ts` or `ts_cosine`, the tests of `cs_p`, `ts_p` and `ts_cosine_p`. On the rows at
+the declared horizon, `primary` names the test, and its adjusted p-value is the p-value times
+`trials`, here 2. Every other p-value of a trial is still multiplied by `comparisons`, here
+2 × 2 × 3 = 12, and is never smaller than the trial's adjusted primary p-value, which
+`primary_adjusted_p` gives at every horizon: the other horizons and tests can add to a primary
+result, but cannot stand in for one that failed. [Trials, selection and the
+holdout](../explanation/research-validity.md#a-primary-test-chosen-in-advance) explains why.
+
+Declare before the family's first trial. Once it has trials, the choice would no longer be made in
+advance, and `declare` refuses:
+
+```python
+try:
+    study.declare("smoothed", horizon=5, test="cs")
+except ValueError as error:
+    print(error)
+```
+
+The declaration is saved in the study's directory and never replaced: declaring the same test
+again returns it, and declaring another one raises. Every trial of the family must evaluate the
+declared horizon, so `study.evaluate` refuses a trial whose `horizons` lack it. To choose again,
+start a new family. `study.declarations()` returns the declarations by family.
 
 ## Compute the signal from data before the window
 
@@ -128,9 +177,9 @@ except HoldoutError as error:
 ## Browse the trials
 
 `alphatonic serve` shows the board as a web page. Four tiles lead it: the lowest cross-sectional
-`p × trials`, the highest cross-sectional rank IC with its `p × trials` beside it, the family with
-the most trials, and the number of looks at the holdout. Each tile names the signal behind its
-figure and links to that trial's tearsheet.
+adjusted p-value, the highest cross-sectional rank IC with its adjusted p-value beside it, the
+family with the most trials, and the number of looks at the holdout. Each tile names the signal
+behind its figure and links to that trial's tearsheet.
 
 A row takes one line. It names the signal, which links to its tearsheet, followed by the trial's
 note, cut to the column. Click the arrow beside the signal to open the row: it then shows what the
@@ -139,21 +188,27 @@ in bold), the data (sample, window, bar length, assets, horizons, your `context`
 and links to the tearsheet and the record. When the trials listed have bars of different lengths,
 each row says its own beside the name, because a horizon of 24 bars is a day of hourly bars and a
 month of daily ones. A holdout trial carries a badge, with the number of looks when its family has
-had more than one.
+had more than one. A row at its family's declared horizon carries a tag that names the primary
+test, such as `primary: cross-sectional`, and that test's adjusted p-value says, when you point at
+it, that it was multiplied by the trials alone. The details of every row give its family's primary
+test, or say that none was declared.
 
-The page opens on the overview: the cross-sectional rank IC, its z-statistic and its p-value times
-the family's trial count (`p × trials`); the time-series rank IC and the cosine IC, each with its
-`p × trials`; and the family's trial count. A `p × trials` at or below 0.05 is bold, to be found,
+The page opens on the overview: the cross-sectional rank IC, its z-statistic and its adjusted
+p-value (`Adjusted p`); the time-series rank IC and the cosine IC, each with its adjusted p-value;
+and the family's trials and comparisons. An adjusted p-value at or below 0.05 is bold, to be found,
 not to be believed. The buttons above the table switch to the columns of one analysis, which add
 each estimate's 95% interval, or to all of them:
 
 | View | Columns | `show` |
 |---|---|---|
-| Overview | each estimate with its `p × trials`, and the trial count | (absent) |
-| Cross-sectional | rank IC, 95% interval, z, p, `p × trials`, trials, sample | `cs,testing` |
-| Time-series | rank IC, 95% interval, t, p, `p × trials`, trials, sample | `ts,testing` |
-| Cosine | cosine IC, 95% interval, t, p, `p × trials`, timing part, trials, sample | `cosine,testing` |
+| Overview | each estimate with its adjusted p-value, the trials and the comparisons | (absent) |
+| Cross-sectional | rank IC, 95% interval, z, p, adjusted p, trials, comparisons, primary p, sample | `cs,testing` |
+| Time-series | rank IC, 95% interval, t, p, adjusted p, trials, comparisons, primary p, sample | `ts,testing` |
+| Cosine | cosine IC, 95% interval, t, p, adjusted p, timing part, trials, comparisons, primary p, sample | `cosine,testing` |
 | All | every column; the table then scrolls sideways | `cs,ts,cosine,testing` |
+
+`Primary p` is `primary_adjusted_p`: the adjusted p-value of the family's declared primary test, at
+its horizon, whatever horizon the page shows, or a dash for a family without one.
 
 The data of a trial (window, bar length, assets, your `context`, creation time) are in the details
 of its row, not in a column. The cross-sectional interval is the Newey–West normal interval; the
@@ -210,9 +265,9 @@ print(latest.signal, latest.sample, round(tables.metrics()["cs.h5.spearman.mean"
 
 `study.render_tearsheet(latest.id)` returns the trial's tearsheet as HTML, drawn from its tables
 with the study's name, the trial's context, and its family's count of trials now with its place
-in it. That count is the one the list multiplies p-values by. A tearsheet written by
-`evaluate(report=True)` gives the count when the trial ran instead, because it cannot know later
-trials.
+in it and its declared primary test. That count is the one the list adjusts p-values for. A
+tearsheet written by `evaluate(report=True)` gives the count when the trial ran instead, because
+it cannot know later trials.
 
 `study.trials()` returns completed trials newest first. It skips directories without a
 `record.json`: evaluations that did not finish. Records that exist but cannot be read are listed by

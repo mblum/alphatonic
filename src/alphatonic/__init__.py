@@ -13,7 +13,7 @@ from alphatonic.evaluation import Evaluation, evaluate
 from alphatonic.returns import bar_volatility, forward_returns
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.stats import summarize_ic
-from alphatonic.study import HoldoutError, Study, Trial, UnknownTrialError
+from alphatonic.study import Declaration, HoldoutError, Study, Trial, UnknownTrialError
 from alphatonic.time_series import TimeSeriesEvaluation
 
 try:
@@ -22,6 +22,7 @@ except PackageNotFoundError:  # pragma: no cover - running from an unbuilt sourc
     __version__ = "0+unknown"
 
 __all__ = [
+    "Declaration",
     "Evaluation",
     "EvaluationConfig",
     "HoldoutError",

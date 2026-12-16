@@ -16,7 +16,18 @@ import pandas as pd
 
 from alphatonic.study import Study
 
-_LISTED = ("signal", "sample", "cs_ic", "cs_z", "adjusted_p", "ts_ic", "ts_t", "trials")
+_LISTED = (
+    "signal",
+    "sample",
+    "cs_ic",
+    "cs_z",
+    "adjusted_p",
+    "ts_ic",
+    "ts_t",
+    "trials",
+    "comparisons",
+    "primary",
+)
 """Board columns `alphatonic list` prints, after the identifier."""
 
 
@@ -73,7 +84,10 @@ def _table(board: pd.DataFrame, study: Study) -> str:
     if board.empty:
         return f"No trials in {study.directory}."
     horizon = int(board["horizon"].iloc[0])
-    table = board[list(_LISTED)].to_string(float_format=lambda value: f"{value:.4f}", na_rep="–")
+    listed = board[list(_LISTED)].astype({"primary": object})
+    # A missing text is None or NaN, depending on pandas, which `na_rep` does not both cover.
+    listed["primary"] = [value if isinstance(value, str) else "–" for value in listed["primary"]]
+    table = listed.to_string(float_format=lambda value: f"{value:.4f}", na_rep="–")
     return f"Horizon: {horizon} bar{'' if horizon == 1 else 's'}\n{table}"
 
 
