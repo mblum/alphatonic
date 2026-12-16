@@ -11,6 +11,7 @@ The estimand—the quantity being estimated—determines the calculation:
 | Cross-sectional summary | Mean of the valid timestamp ICs | Newey–West standard error, normal test and interval |
 | Full-period time-series asset | One asset's score–target association | Paired circular block percentile interval; separate EWC zero-IC test |
 | Full-period time-series summary | Equal-weight mean of eligible asset ICs | Shared time blocks for the interval; EWC on aggregated bar contributions for the test |
+| [Calendar, regime and group cells](diagnostics.md) | Mean of the valid timestamp ICs within a cell | Newey–West standard error only, on the cell's ICs at their positions in the full series; no test or interval |
 
 Monthly and rolling ICs describe changes over time. Their dispersion is not a confidence interval
 for the full-period estimate. See [evaluation methodology](methodology.md) for sample eligibility
@@ -246,9 +247,10 @@ The current [calibration suite][calibration] contains:
 | Newey–West null tests | 2000 replications; 512 retained Gaussian AR(1) observations; persistence 0 or 0.5; 16 lags | Mean inference for those scalar processes; an upper rejection bound allowing 0.03 excess above 0.05 |
 | EWC null test | 2000 independent Gaussian series of length 128; 8 terms | The Gaussian mean case and its t reference distribution |
 | Expanded EWC test | 10000 Gaussian series of length 512; 16 terms; null and mean shift 0.3 | Rejection and power in that location model |
+| Calendar cell standard error | 400 replications, and 2000 in the expanded run; 20 assets, 1344 hourly bars, independent normal returns, AR(1) scores with coefficient 0.7, 8-bar horizon; the 00:00 cell and the Wednesday cell | Null rejection of a cell mean at 7 lags under overlapping labels; an upper bound allowing 0.03 excess above 0.05. The expanded run rejected 5.5% (hour) and 8.4% (Wednesday); the main summary rejected 8.0% in the same design |
 | Expanded paired bootstrap | 2000 replications; 60 bars, two assets, common return shocks; independent scores; blocks of 3 and 200 draws | Coverage and availability of the equal-asset Spearman interval in that design; an upper noncoverage bound allowing 0.04 excess |
 
-The last two experiments are marked `slow` and run with `--extended`. Binomial bounds account for
+The expanded EWC and bootstrap experiments, and the expanded run of the calendar experiment, are marked `slow` and run with `--extended`. Binomial bounds account for
 Monte Carlo error; at a rejection probability of 0.05, 2000 replications have standard error
 $\sqrt{0.05(1-0.05)/2000}\approx0.0049$. The bootstrap's 200 draws per replication are not 200
 additional independent experiments.

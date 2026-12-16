@@ -3,7 +3,15 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from alphatonic.inputs import clean_factor, clean_prices, prepare, utc_index
+from alphatonic import evaluate
+from alphatonic.inputs import (
+    clean_factor,
+    clean_groups,
+    clean_prices,
+    clean_regimes,
+    prepare,
+    utc_index,
+)
 
 
 def test_wide_long_level_order_and_unsorted_factor_equivalent(panel, config):
@@ -109,3 +117,93 @@ def test_windows_history_regular_irregular_and_timezone(panel, config):
     assert utc_index(index, "test").equals(index.tz_convert("UTC").rename("timestamp"))
     naive = pd.date_range("2024-01-01", periods=3).as_unit("us")
     assert utc_index(naive, "test").dtype == pd.DatetimeTZDtype("ns", "UTC")
+
+
+def test_group_labels_static_point_in_time_text_and_missing(panel):
+    x, p = panel
+    grid, assets = p.index, p.columns
+    static = clean_groups(
+        {assets[0]: "b", assets[1]: 2, assets[2]: "2", "unpriced": "x"}, grid, assets
+    )
+    assert static.names == ("2", "b")  # sorted text; the unpriced asset's label is ignored
+    assert static.codes.shape == (len(grid), len(assets))
+    assert static.codes[0].tolist() == [1, 0, 0, -1, -1]
+    frame = pd.DataFrame("a", index=p.index[::-1], columns=assets)  # any row order
+    frame.iloc[0, 1] = np.nan
+    frame.loc[p.index[5], assets[2]] = None
+    dynamic = clean_groups(frame, grid, assets)
+    assert dynamic.names == ("a",)
+    assert dynamic.codes[-1, 1] == -1 and dynamic.codes[5, 2] == -1
+    assert (dynamic.codes == 0).sum() == len(grid) * len(assets) - 2
+
+
+@pytest.mark.parametrize(
+    ("groups", "error", "match"),
+    [
+        ([("a", 1)], TypeError, "mapping or Series"),
+        ("sector", TypeError, "mapping or Series"),
+        ({"nobody": "a"}, ValueError, "none of the priced assets"),
+        (pd.Series(["a", "b"], index=["asset0", "asset0"]), ValueError, "more than once"),
+        ({"asset0": ""}, ValueError, "empty text"),
+        (
+            pd.Series("a", index=pd.MultiIndex.from_tuples([("2024-01-01", "asset0")])),
+            ValueError,
+            "unstack",
+        ),
+    ],
+    ids=["list", "text", "no-priced-asset", "repeated-asset", "empty-label", "long-series"],
+)
+def test_group_label_errors(panel, groups, error, match):
+    _, p = panel
+    with pytest.raises(error, match=match):
+        clean_groups(groups, p.index, p.columns)
+
+
+def test_point_in_time_group_errors(panel):
+    _, p = panel
+    frame = pd.DataFrame("a", index=p.index, columns=p.columns)
+    for bad, error, match in [
+        (frame.iloc[1:], ValueError, "no row for 1 of the 100 bars"),
+        (pd.concat([frame, frame.iloc[:1]]), ValueError, "duplicate timestamps"),
+        (pd.concat([frame, frame.iloc[:, :1]], axis=1), ValueError, "duplicate asset"),
+        (frame.reset_index(drop=True), TypeError, "DatetimeIndex"),
+        (frame.set_axis(["x"] * 5, axis=1), ValueError, "none of the priced assets|duplicate"),
+    ]:
+        with pytest.raises(error, match=match):
+            clean_groups(bad, p.index, p.columns)
+
+
+def test_regime_labels_and_errors(panel):
+    _, p = panel
+    regimes = pd.Series(["up"] * 50 + [None] * 10 + ["down"] * 40, index=p.index.tz_localize(None))
+    labels = clean_regimes(regimes, p.index)  # naive timestamps are UTC
+    assert labels.names == ("down", "up")
+    assert labels.codes.tolist() == [1] * 50 + [-1] * 10 + [0] * 40
+    for bad, error, match in [
+        (regimes.to_frame(), TypeError, "Series of labels"),
+        (regimes.reset_index(drop=True), TypeError, "DatetimeIndex"),
+        (regimes.iloc[:-1], ValueError, "no row for 1 of the 100 bars"),
+        (pd.concat([regimes, regimes.iloc[:1]]), ValueError, "duplicate timestamps"),
+        (pd.Series(np.nan, index=p.index), ValueError, "no label at any bar"),
+        (regimes.where(regimes.isna(), ""), ValueError, "empty text"),
+    ]:
+        with pytest.raises(error, match=match):
+            clean_regimes(bad, p.index)
+
+
+def test_evaluate_checks_groups_and_regimes_before_computing(panel, config, monkeypatch):
+    import alphatonic.evaluation as evaluation
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("computed before the labels were checked")
+
+    monkeypatch.setattr(evaluation, "cross_sectional_ic", refuse)
+    x, p = panel
+    with pytest.raises(ValueError, match="no row for"):
+        evaluate(x, p, config, regimes=pd.Series("a", index=p.index[1:]))
+    with pytest.raises(TypeError, match="mapping or Series"):
+        evaluate(x, p, config, groups=["a"])
+    # Only the bars of the window need labels.
+    window = config.model_copy(update={"start": p.index[10], "end": p.index[20]})
+    with pytest.raises(AssertionError, match="computed before"):
+        evaluate(x, p, window, regimes=pd.Series("a", index=p.index[10:20]))

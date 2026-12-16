@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from datetime import UTC, datetime
 from html import escape
 from importlib.metadata import version
@@ -46,7 +46,9 @@ MONTHLY_COLUMNS = {
     "boundary_excluded": "Boundary exclusions",
     "status": "Sample status",
 }
-COUNT_COLUMNS = frozenset({"lag", "quantile", "boundary_excluded"})
+COUNT_COLUMNS = frozenset(
+    {"lag", "quantile", "boundary_excluded", "longest_unchanged", "longest_gap"}
+)
 """Detail-table columns of whole numbers besides those named `n_*`, even when stored as floats."""
 PERSISTENCE_SCOPES = {"cs": "Cross-section", "quantile": "Score buckets", "ts": "Time series"}
 PERSISTENCE_METRICS = {
@@ -126,6 +128,8 @@ def _table(
         # Every row of a column gets the same decimals, so that right-aligned digits line up.
         if column == "pair_coverage" or column.endswith("_fraction"):
             return _percent(value)
+        if isinstance(value, pd.Timestamp):
+            return f"{value:%Y-%m-%d %H:%M}"
         if (
             column.startswith("n_")
             or column in COUNT_COLUMNS
@@ -339,6 +343,152 @@ def _bootstrap(row: Row) -> dict[str, str | None]:
     return {"value": status.replace("_", " "), "detail": detail}
 
 
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+QUALITY_COLUMNS = {
+    "asset": "Asset",
+    "n_priced": "Priced bars",
+    "n_bars": "Bars",
+    "missing_fraction": "Missing",
+    "stale_fraction": "Stale",
+    "longest_unchanged": "Longest unchanged run (bars)",
+    "longest_gap": "Longest gap (bars)",
+    "first_priced": "First price (UTC)",
+    "last_priced": "Last price (UTC)",
+    "status": "Status",
+}
+
+
+def _status_text(status: Any) -> str:
+    return str(status).replace("_", " ") if isinstance(status, str) else "—"
+
+
+def _view(
+    label: str, horizons: list[int], bar: pd.Timedelta | None, groups: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """A table for the metrics macro: rows of statistics by forecast horizon columns."""
+    return {
+        "label": label,
+        "horizons": [horizon_label(h, bar) for h in horizons],
+        "groups": groups,
+    }
+
+
+def _concentration(evaluation: Evaluation, analysis: str) -> dict[str, Any] | None:
+    """The concentration rows of one analysis, as statistics by horizon."""
+    table = evaluation.concentration
+    if table is None or not table.analysis.eq(analysis).any():
+        return None
+    rows = table.loc[table.analysis == analysis]
+    by_horizon = {int(row["horizon"]): row for row in rows.to_dict("records")}
+    horizons = sorted(by_horizon)
+    unit = "timestamps" if analysis == "cs" else "bars"
+
+    def row(label: str, cell: Any) -> dict[str, Any]:
+        return {"label": label, "cells": [cell(by_horizon[h]) for h in horizons]}
+
+    def counted(item: Row) -> dict[str, Any]:
+        return {"value": _number(item["mean"]), "detail": f"{int(item['n_periods']):,} {unit}"}
+
+    def without(item: Row) -> dict[str, Any]:
+        value, status = item["mean_without_top"], item["top_status"]
+        detail = f"{int(item['n_top']):,} left out" if _finite(value) else _status_text(status)
+        return {"value": _number(value), "detail": detail}
+
+    def share(item: Row) -> dict[str, Any]:
+        status = item["top_status"]
+        return {
+            "value": _percent(item["top_share"]),
+            "detail": None if status == "valid" else _status_text(status),
+        }
+
+    def month(item: Row) -> dict[str, Any]:
+        stamp, status = item["best_month"], item["month_status"]
+        detail = _status_text(status) if status != "valid" else None
+        if status == "valid" and not pd.isna(stamp):
+            months = int(item["n_months"])
+            detail = f"{pd.Timestamp(stamp):%Y-%m}, of {months:,} month{'' if months == 1 else 's'}"
+        return {"value": _percent(item["best_month_share"]), "detail": detail}
+
+    name = "Cross-sectional rank IC" if analysis == "cs" else "Time-series rank IC, bar by bar"
+    rows_ = [
+        row("Mean" if analysis == "cs" else "Mean over assets", counted),
+        row(f"Mean without the top 1% of {unit}", without),
+        row("Top 1% share of the sum", share),
+        row("Best month's share of the sum", month),
+    ]
+    return _view(
+        f"{'Cross-sectional' if analysis == 'cs' else 'Time-series'} IC concentration",
+        horizons,
+        evaluation.bar,
+        [{"label": name, "link": "method-concentration", "rows": rows_}],
+    )
+
+
+def _cell(item: Row | None) -> dict[str, Any]:
+    """A cell's mean, with its standard error and count beneath it, or why it has none."""
+    if item is None:
+        return {"value": "—"}
+    count = f"{int(item['n_periods']):,} of {int(item['total_periods']):,}"
+    status = item["status"]
+    detail = f"SE {_number(item['hac_se'])}" if status == "valid" else _status_text(status)
+    return {"value": _number(item["mean"]), "detail": f"{detail} · {count}"}
+
+
+def _cells(
+    table: pd.DataFrame | None,
+    label: str,
+    bar: pd.Timedelta | None,
+    heading: Callable[[Row], tuple[str, str]],
+    link: str,
+) -> dict[str, Any] | None:
+    """Mean rank IC with its standard error, by cell and horizon.
+
+    `heading` names the group of rows and the row of each record, such as `("Regimes", "calm")`.
+    Rows keep the order of the table; rows of other methods than Spearman are left out.
+    """
+    if table is None or table.empty:
+        return None
+    table = table.loc[table.method == "spearman"]
+    horizons = sorted(int(h) for h in table.horizon.unique())
+    groups: dict[str, dict[str, dict[int, Row]]] = {}
+    for record in table.to_dict("records"):
+        group, name = heading(record)
+        groups.setdefault(group, {}).setdefault(name, {})[int(record["horizon"])] = record
+    return _view(
+        label,
+        horizons,
+        bar,
+        [
+            {
+                "label": group,
+                "link": link,
+                "rows": [
+                    {"label": name, "cells": [_cell(items.get(h)) for h in horizons]}
+                    for name, items in names.items()
+                ],
+            }
+            for group, names in groups.items()
+        ],
+    )
+
+
+def _calendar_cell(record: Row) -> tuple[str, str]:
+    if record["dimension"] == "hour":
+        return "Hour of the day (UTC)", f"{int(record['value']):02d}:00"
+    return "Day of the week (UTC)", WEEKDAYS[int(record["value"])]
+
+
+def _quality(evaluation: Evaluation) -> str | None:
+    """The price data of each asset, those with the most missing and stale prices first."""
+    table = evaluation.data_quality
+    if table is None or table.empty:
+        return None
+    ordered = table.sort_values(
+        ["missing_fraction", "stale_fraction"], ascending=False, na_position="first", kind="stable"
+    )
+    return _table(ordered.head(200), QUALITY_COLUMNS, "price data by asset")
+
+
 def render_tearsheet(
     evaluation: Evaluation,
     *,
@@ -510,6 +660,31 @@ def render_tearsheet(
             horizons=horizons,
             cosine=cosine,
             persistence=_persistence(evaluation),
+            quality=_quality(evaluation),
+            quality_assets=0 if evaluation.data_quality is None else len(evaluation.data_quality),
+            cs_concentration=_concentration(evaluation, "cs"),
+            ts_concentration=_concentration(evaluation, "ts"),
+            calendar=_cells(
+                evaluation.calendar,
+                "Rank IC by hour and weekday",
+                bar,
+                _calendar_cell,
+                "method-calendar",
+            ),
+            groups=_cells(
+                evaluation.groups,
+                "Rank IC by group",
+                bar,
+                lambda row: ("Groups", str(row["group"])),
+                "method-groups",
+            ),
+            regimes=_cells(
+                evaluation.regimes,
+                "Rank IC by regime",
+                bar,
+                lambda row: ("Regimes", str(row["regime"])),
+                "method-regimes",
+            ),
             ts_options=config.time_series,
             diagnostics={
                 name: html(fig, name) for name, fig in coverage_figures(periods, bar).items()

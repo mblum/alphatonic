@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 
-from alphatonic import Evaluation
+from alphatonic import Evaluation, evaluate
 from tests.support.assertions import same_frame
 
 DATA = Path(__file__).parents[1] / "data" / "evaluations"
@@ -27,7 +29,7 @@ def test_roundtrip_every_table_metadata_and_deterministic_gzip(result, tmp_path)
     json.dumps(loaded.to_dict(), allow_nan=False)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_immutable_historical_evaluations_readable(version):
     result = Evaluation.load(DATA / f"v{version}")
     assert result.periods.n_pairs.tolist() == [3, 0]
@@ -36,6 +38,51 @@ def test_immutable_historical_evaluations_readable(version):
     assert result.time_series is None and result.persistence is None
     if version == 1:
         assert result.config.target == result.config.time_series.target == "return"
+    if version < 6:
+        assert set(result.diagnostics().values()) == {None}
+        assert "Concentration in a few" not in result.render_tearsheet()
+
+
+def test_format_6_diagnostics_read_labels_as_text_and_times_as_utc():
+    result = Evaluation.load(DATA / "v6")
+    # Labels that a CSV reader would take for numbers or missing values stay text.
+    assert result.groups.group.tolist() == ["1", "NA"]
+    assert result.regimes.regime.tolist() == ["2", "null"]
+    assert result.groups.status.tolist() == ["too_few_periods", "insufficient_assets"]
+    assert result.groups.n_periods.tolist() == [1, 0] and np.isnan(result.groups["mean"].iloc[1])
+    concentration = result.concentration
+    assert concentration.analysis.tolist() == ["cs", "ts"]
+    assert concentration.best_month.iloc[0] == pd.Timestamp("2024-01-01", tz="UTC")
+    assert pd.isna(concentration.best_month.iloc[1]) and np.isnan(concentration.top_share).all()
+    assert result.calendar.value.tolist() == [0, 1]
+    assert result.calendar.status.tolist() == ["too_few_periods", "no_valid_periods"]
+    quality = result.data_quality
+    assert quality.first_priced.iloc[0] == pd.Timestamp("2024-01-01", tz="UTC")
+    assert quality.last_priced.iloc[0] == pd.Timestamp("2024-01-02", tz="UTC")
+    assert pd.isna(quality.first_priced.iloc[1]) and np.isnan(quality.stale_fraction.iloc[1])
+    assert quality.status.tolist() == ["valid", "no_prices"]
+    json.dumps(result.to_dict(), allow_nan=False)
+    page = result.render_tearsheet()
+    assert 'id="cs-groups"' in page and 'id="cs-regimes"' in page and "NA</th>" in page
+
+
+def test_diagnostics_roundtrip_with_text_labels_and_stale_files_removed(panel, config, tmp_path):
+    factor, prices = panel
+    assets = list(prices)
+    groups = {asset: ["NA", "1", "null"][j % 3] for j, asset in enumerate(assets)}
+    regimes = pd.Series(np.where(np.arange(len(prices)) < 50, "1", "N/A"), index=prices.index)
+    result = evaluate(factor, prices, config, groups=groups, regimes=regimes)
+    result.save(tmp_path)
+    loaded = Evaluation.load(tmp_path)
+    for name, table in result.diagnostics().items():
+        assert table is not None, name
+        same_frame(getattr(loaded, name), table)
+    result.groups = result.regimes = None
+    result.save(tmp_path)
+    assert not list(tmp_path.glob("ic_groups.csv*")) and not list(tmp_path.glob("ic_regimes*"))
+    reloaded = Evaluation.load(tmp_path)
+    assert reloaded.groups is None and reloaded.regimes is None
+    same_frame(reloaded.calendar, result.calendar)
 
 
 def test_metadata_errors_missing_tables_fallback_and_compressed_preference(result, tmp_path):

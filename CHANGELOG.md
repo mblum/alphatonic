@@ -6,6 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Every evaluation describes what its IC depends on: `Evaluation.concentration` shows how much of
+  each horizon's mean rank IC, cross-sectional and time-series, comes from its best 1% of bars and
+  its best UTC month; `Evaluation.calendar` gives the mean cross-sectional rank IC by UTC hour (for
+  bars shorter than a day) and weekday, with counts and a standard error that allows for
+  overlapping labels; and `Evaluation.data_quality` lists each asset's missing and stale prices,
+  longest unchanged run and longest gap. The tearsheet shows them in sections of their own,
+  `Evaluation.diagnostics()` returns them by name, and `to_dict()` has them under `diagnostics`.
+  They are descriptive and carry no test.
+- `evaluate` and `Study.evaluate` accept `groups` (an asset's group, fixed or known at each bar)
+  and `regimes` (a label per timestamp). `Evaluation.groups` summarises the cross-sectional IC
+  within each group, and `Evaluation.regimes` the mean rank IC within each regime. A study
+  includes them in the trial's data fingerprint only when they are given.
+- A how-to guide, "Check what an IC depends on", and an explanation of the diagnostics.
+
+### Changed
+
+- `save` writes evaluation format 6, which adds the diagnostic tables. Evaluations saved in
+  formats 1 to 5 still load, with the diagnostics set to `None`.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

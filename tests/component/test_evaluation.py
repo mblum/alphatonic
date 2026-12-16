@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from alphatonic import evaluate
@@ -72,3 +73,32 @@ def test_progress_hook_does_not_change_results(panel, config, progress_log):
     b = evaluate(*panel, config)
     same_frame(a.summary, b.summary)
     assert events and events[-1][0] == "close"
+
+
+def test_to_dict_holds_the_diagnostic_tables_and_null_for_absent_ones(panel, config):
+    factor, prices = panel
+    plain = evaluate(*panel, config).to_dict()
+    assert list(plain["diagnostics"]) == [
+        "concentration",
+        "calendar",
+        "groups",
+        "regimes",
+        "data_quality",
+    ]
+    assert plain["diagnostics"]["groups"] is None and plain["diagnostics"]["regimes"] is None
+    result = evaluate(
+        factor,
+        prices,
+        config,
+        groups={asset: "all" for asset in prices},
+        regimes=pd.Series("all", index=prices.index),
+    )
+    doc = result.to_dict()
+    json.dumps(doc, allow_nan=False)
+    for name, table in result.diagnostics().items():
+        stored = doc["diagnostics"][name]
+        assert list(stored) == list(table) and all(len(v) == len(table) for v in stored.values())
+    concentration = doc["diagnostics"]["concentration"]
+    assert concentration["best_month"][0].endswith("-01T00:00:00+00:00")
+    # The metrics, which feed a study's board, leave the diagnostics out.
+    assert result.metrics() == evaluate(*panel, config).metrics()
