@@ -1,15 +1,16 @@
 # Prepare factor and prices
 
-Prepare a price table and a score table before calling `evaluate(factor, prices, ...)`. Check their
-timestamps, asset labels and timing using the steps below.
+Prepare a price table and a score table before calling `evaluate(factor, prices, ...)`, and a table
+of cash flows if the labels should be total returns. Check their timestamps, asset labels and timing
+using the steps below.
 
 ## The two tables
 
 **Prices** is a `DataFrame` with one row per bar and one column per asset. The index is a
 `DatetimeIndex`, sorted and unique, and the columns are unique asset labels. Values are positive,
-finite prices; `NaN` marks a missing price. Use adjusted prices (splits and dividends) if you want
-total-return labels. Asset labels may be anything hashable: tickers, integers, `venue:symbol`
-strings.
+finite prices; `NaN` marks a missing price. Adjust prices for splits. For dividends, either use
+dividend-adjusted prices or pass the dividends as [cash flows](#cash-flows-funding-and-dividends),
+not both. Asset labels may be anything hashable: tickers, integers, `venue:symbol` strings.
 
 **Factor** holds the scores, larger meaning a higher expected return. Pass either layout:
 
@@ -145,6 +146,127 @@ regular = prices.asfreq("h")  # inserts NaN rows for missing hours; use your bar
 A `NaN` price removes every label whose path crosses it, so a gap never turns a 24-bar label into a
 longer return. Evaluate the regular grid and the tearsheet reports durations such as "24 bars · 1d".
 
+## Cash flows: funding and dividends
+
+A label is the price return unless you pass `cash_flows`. Holding an asset also pays or costs cash:
+perpetual futures exchange funding between longs and shorts every few hours, and shares pay
+dividends. With `cash_flows` the labels are total returns, `result.returns` is `"total"`, and the
+tearsheet says so under "Forward returns".
+
+`cash_flows` has the layout of `prices`: one row per bar and one column per asset. The value at row
+`k` is what a long position of one unit receives over the bar from row `k - 1` to row `k`, as a
+fraction of the price at row `k - 1`. The one-bar total return is then
+
+$$
+r_k = \frac{p_k}{p_{k-1}} - 1 + c_k,
+$$
+
+and a label compounds these over the bars of its horizon (see
+[forward-return labels](../explanation/methodology.md#forward-return-labels)).
+
+| Cash flow over the bar | Sign | Value at row `k` |
+| --- | --- | --- |
+| Funding paid by longs (a positive funding rate) | Negative | `-rate * mark / p[k-1]`, about `-rate` |
+| Funding paid to longs (a negative funding rate) | Positive | The same formula |
+| A dividend whose ex-date is row `k` | Positive | `dividend / p[k-1]` |
+| Nothing paid | Zero | `0` |
+| Not known | — | `NaN` |
+
+### Funding of perpetual futures
+
+Exchanges publish a funding rate for each funding time, often every eight hours. A long pays the rate
+times the position's value at that time when the rate is positive, and receives it when the rate is
+negative, so the cash flow is the negative of the rate. A payment made when a row's price is taken
+belongs to the bar that ends at that row; on bars longer than the funding interval, add up the
+payments of each bar. Nothing is paid between funding times, so those bars are zero:
+
+```python
+import numpy as np
+import pandas as pd
+
+from alphatonic import evaluate
+from alphatonic.demo import synthetic_market
+
+factor, prices = synthetic_market(n_assets=10, n_bars=24 * 60, freq="h", seed=3)
+
+# Funding rates as an exchange publishes them: what longs pay shorts, every eight hours.
+schedule = prices.index[prices.index.hour % 8 == 0]
+rng = np.random.default_rng(3)
+rates = pd.DataFrame(
+    rng.normal(0.0001, 0.0002, (len(schedule), 10)), index=schedule, columns=prices.columns
+)
+
+cash_flows = pd.DataFrame(0.0, index=prices.index, columns=prices.columns)  # nothing in between
+cash_flows.loc[schedule] = -rates.reindex(schedule)  # a missing record stays NaN: unknown
+
+result = evaluate(
+    factor, prices, cash_flows=cash_flows, horizons=[8, 24], time_series={"bootstrap_samples": 0}
+)
+print(result.returns)  # total
+```
+
+The exact cash flow is `-rate * mark / p[k-1]`, with `mark` the price funding was charged on. `-rate`
+differs from it by about the rate times the bar's return: a millionth for one basis point of funding
+on a bar that moves 1%.
+
+### Dividends
+
+A dividend is paid to whoever holds the share at the close before its ex-date, and the price falls
+by about the dividend when the share goes ex. Put each dividend on the bar that ends on its ex-date, divided by
+the previous close. Use prices adjusted for splits but not for dividends: adjusted prices already
+contain the dividends, and passing both would count each one twice.
+
+```python
+factor, prices = synthetic_market(n_assets=5, n_bars=300, seed=4)
+
+# Cash dividends per share, on their ex-dates.
+dividends = pd.DataFrame(
+    {"A001": [0.80, 0.85], "A003": [1.10, 1.10]}, index=prices.index[[60, 185]]
+)
+
+paid = dividends.reindex(index=prices.index, columns=prices.columns, fill_value=0.0)
+cash_flows = paid / prices.shift(1)  # each as a fraction of the previous close
+
+result = evaluate(factor, prices, cash_flows=cash_flows, horizons=[1, 5])
+print(result.returns)  # total
+```
+
+Filling with zero is right here because a dividend table lists every dividend paid, so a day without
+one paid nothing.
+
+### Borrow fees
+
+A short pays a fee to borrow the asset, which a long does not receive unless it lends the asset out.
+A short earns the negative of the label, so a fee entered as a *positive* cash flow charges it to
+shorts, and also credits it to longs in the same asset. A negative entry would credit the fee to
+shorts. Enter it only for assets your signal shorts, or account for borrow costs outside the IC.
+
+### What alphatonic checks
+
+- **Every priced asset needs a column.** The error lists the missing ones. Add them with
+  `cash_flows.reindex(columns=prices.columns, fill_value=0)` only if those assets paid nothing;
+  columns of assets without prices are ignored.
+- **Rows are matched to the price rows.** A row of `prices` that `cash_flows` lacks is unknown. A
+  value at a timestamp between two price rows, before the end of the window, is an error, because no
+  bar would receive it. Rows at or before the first price, or at or after the end, are ignored.
+  Timestamps are UTC, as for prices.
+- **`NaN` means unknown, never zero.** The bar's total return is missing, so every label whose path
+  crosses the bar is missing, exactly as with a missing price: the path from the score's row
+  through the end of the label, including the `delay` bars. `evaluate` warns with the number of
+  priced bars in the window whose cash flow is unknown. A cash flow on a bar without both of its
+  prices is not used.
+- **Malformed values are errors.** Cash flows must be finite. One that makes a bar's total return
+  -100% or less, `p[k] / p[k-1] + c[k] <= 0`, would leave the holder with nothing or less, and
+  is refused. This is usually a unit mistake: a cash flow is a fraction, so one basis point of
+  funding paid by longs is `-0.0001`, not `-1`.
+- **The volatility estimate uses them too.** A [vol-scaled target](../explanation/targets-and-scaling.md#volatility-scaled-targets)
+  divides by the volatility of one-bar total returns, which reads the bars before `start`.
+  Supply cash flows for those rows as well, or the estimate is missing until it has seen
+  `vol_min_bars` known ones.
+
+`Study.evaluate` passes `cash_flows` to `evaluate` and adds them to the trial's data fingerprint, so
+you need not record "net of funding" in `context`.
+
 ## Universe and survivorship
 
 alphatonic evaluates the assets you give it. If your universe contains only assets that survived to
@@ -161,6 +283,9 @@ price; account for that outcome separately when assessing the strategy.
 ## Checklist
 
 - Prices are positive, sorted, unique in time, one column per asset.
+- Cash flows, if any, are fractions of the previous bar's price, negative when a long pays, on the
+  bars of the prices, with `NaN` only where a cash flow is really unknown; dividends are not also
+  in the prices.
 - The factor uses information available at the price of its row, or `delay` says otherwise.
 - Gaps are `NaN`, not forward-filled values and not missing rows (on 24/7 markets).
 - The universe includes assets that disappeared.

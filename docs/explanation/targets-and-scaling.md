@@ -81,7 +81,8 @@ targets are centred, cosine equals Pearson.
 
 ## Volatility-scaled targets
 
-Each analysis builds its target from the [forward-return label](methodology.md#forward-return-labels):
+Each analysis builds its target from the [forward-return label](methodology.md#forward-return-labels),
+a price return, or a [total return](methodology.md#total-returns) when `evaluate` has `cash_flows`:
 
 | `target` | Value | Default for |
 | --- | --- | --- |
@@ -102,8 +103,9 @@ it does not transfer their strategy results to an IC evaluation. Alphatonic's sp
 so 60 hourly bars and 60 daily bars encode different histories.
 
 The volatility estimate is the exponentially weighted standard deviation of one-bar returns, with
-a `vol_span` of 60 bars by default. It includes the return ending at the score's timestamp and can
-use prices before the evaluation window. It never uses future prices. A missing or zero estimate
+a `vol_span` of 60 bars by default; [with cash flows](#with-cash-flows) they are total returns. It
+includes the return ending at the score's timestamp and can use prices before the evaluation
+window. It never uses future prices. A missing or zero estimate
 produces a missing target; [the next section](#when-there-is-no-estimate) says when the estimate is
 missing. `Evaluation.volatility` holds the estimate on the evaluation grid. Scaling can reduce the
 influence of volatile periods, but does not eliminate outliers or errors in the volatility estimate.
@@ -128,6 +130,23 @@ Time-series IC uses this target by default so large raw returns in volatile peri
 influence. The cross-sectional default uses raw returns: it asks whether scores rank the returns
 themselves. Choose the target that matches what your score predicts. Neither choice is universally
 better.
+
+### With cash flows
+
+When the labels are total returns, the volatility estimate uses the one-bar total returns
+$p_k / p_{k-1} - 1 + c_k$ as well, so the target divides a total return by the volatility of total
+returns, and numerator and divisor measure the same thing.
+
+The choice matters most for dividends. On an ex-date the price falls by about the dividend while the
+holder loses nothing: the dividend makes up the drop. A large or special dividend is a fall of
+several standard deviations, and a price-return estimate would count it as volatility and shrink the
+targets for weeks after; the total return of that bar holds only the ordinary move. Funding of
+perpetual futures is usually small next to the price moves of a bar, so it changes the estimate
+little either way.
+
+A bar whose cash flow is unknown has no total return, and the estimate treats it like a bar without
+a price. This includes the rows before `start` that warm the estimate up: give cash flows for them
+too, or the estimate starts only once it has seen `vol_min_bars` known ones.
 
 ### Extreme returns
 

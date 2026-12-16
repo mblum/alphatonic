@@ -134,6 +134,44 @@ def test_fingerprint_tracks_raw_values_index_and_labels(panel):
         assert _fingerprint(changed, p) != expected
 
 
+def _digest(*tables):
+    """The fingerprint as its docstring defines it: values and index, then column labels."""
+    import hashlib
+
+    import numpy as np
+
+    digest = hashlib.sha256()
+    for table in tables:
+        digest.update(pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes())
+        digest.update(np.asarray(table.columns, dtype=str).tobytes())
+    return digest.hexdigest()
+
+
+def test_cash_flows_pass_through_and_enter_the_fingerprint_only_when_given(panel, config, tmp_path):
+    x, p = panel
+    flows = p * 0 - 0.0001
+    s = Study(tmp_path)
+    price = s.evaluate(x, p, config, signal="price")
+    total = s.evaluate(x, p, config, signal="total", cash_flows=flows)
+    other = s.evaluate(x, p, config, signal="other", cash_flows=flows * 2)
+    # Without cash flows the fingerprint is the factor's and the prices' alone, as before.
+    assert price.data_fingerprint == _digest(x, p)
+    assert total.data_fingerprint == _digest(x, p, flows)
+    assert len({price.data_fingerprint, total.data_fingerprint, other.data_fingerprint}) == 3
+    assert s.evaluation(price.id).returns == "price"
+    assert s.evaluation(total.id).returns == "total"
+    assert "Total returns, with cash flows" in s.render_tearsheet(total.id)
+    assert "Total returns" not in s.render_tearsheet(price.id)
+    # The record keeps the fields of format 1 that the results reference lists.
+    record = json.loads((tmp_path / total.id / "record.json").read_text())
+    assert record["format_version"] == 1
+    assert set(record) == {
+        *("format_version", "id", "created_at", "signal", "family", "summary", "parameters"),
+        *("sample", "holdout_start", "start", "end", "horizons", "delay", "assets"),
+        *("bar_seconds", "data_fingerprint", "versions", "context", "note", "metrics"),
+    }
+
+
 def test_forced_identifier_collision_refuses_overwrite(panel, config, tmp_path, monkeypatch):
     from datetime import UTC, datetime
     from types import SimpleNamespace

@@ -56,6 +56,13 @@ def test_report_offline_strict_payload_escapes_custom_text_and_chart_kinds(resul
     assert result.config.horizons[0] in result.ic().columns
 
 
+def test_report_specification_says_whether_labels_include_cash_flows(result):
+    assert "<dt>Forward returns</dt><dd>Price returns</dd>" in result.render_tearsheet()
+    result.returns = "total"
+    page = result.render_tearsheet()
+    assert "<dt>Forward returns</dt><dd>Total returns, with cash flows</dd>" in page
+
+
 def test_report_legacy_missing_analyses_and_empty_rejection(result, tmp_path):
     result.persistence = None
     result.time_series = None

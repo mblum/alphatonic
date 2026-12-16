@@ -199,7 +199,8 @@ class Trial(BaseModel):
     """Spacing of the bars in seconds if regular, otherwise `None`."""
 
     data_fingerprint: str | None = None
-    """SHA-256 of the factor and price tables evaluated."""
+    """SHA-256 of the factor and price tables evaluated, and of the cash flows if any were
+    given."""
 
     versions: dict[str, str | None] = Field(default_factory=dict)
     """Versions of alphatonic and of whatever the caller names, such as its own code."""
@@ -319,6 +320,7 @@ class Study:
         versions: dict[str, str | None] | None = None,
         note: str | None = None,
         report: bool = False,
+        cash_flows: pd.DataFrame | None = None,
         progress: ProgressFactory = silent,
         **options: Any,
     ) -> Trial:
@@ -338,13 +340,17 @@ class Study:
                 under different names a common family so that they are counted together.
             parameters: The signal's parameters, recorded and shown under the title.
             holdout: Evaluate the holdout period. Each such evaluation is counted.
-            context: Labelled facts to record and show, such as `{"Returns": "net of funding"}`.
+            context: Labelled facts to record and show, such as `{"Universe": "top 50 by volume"}`.
                 Keys must differ from the columns of [`board`][alphatonic.Study.board].
             versions: Versions to record next to alphatonic's, such as your code's commit.
             note: A note stored with the trial.
             report: Also write the tearsheet into the trial's directory. By default it is not
                 stored, because it can be as large as the compressed tables; draw it from them with
                 [`render_tearsheet`][alphatonic.Study.render_tearsheet] or the server.
+            cash_flows: Cash flows that make the labels total returns, as for
+                `alphatonic.evaluate`. The trial's tables record that they did, and its data
+                fingerprint covers them; without them the fingerprint is that of the factor and
+                prices alone.
             progress: A progress display; see `alphatonic.progress`.
             **options: Fields of `EvaluationConfig`, instead of `config`.
 
@@ -373,7 +379,7 @@ class Study:
             if end is not None and end > data_end:
                 end = data_end
         config = config.model_copy(update={"start": start, "end": end})
-        result = evaluate(factor, prices, config, progress=progress)
+        result = evaluate(factor, prices, config, cash_flows=cash_flows, progress=progress)
 
         created = datetime.now(UTC)
         trial = Trial(
@@ -391,7 +397,7 @@ class Study:
             delay=config.delay,
             assets=_assets(result),
             bar_seconds=None if result.bar is None else result.bar.total_seconds(),
-            data_fingerprint=_fingerprint(factor, prices),
+            data_fingerprint=_fingerprint(factor, prices, cash_flows),
             versions={"alphatonic": _version(), **(versions or {})},
             context=context or {},
             note=note,
@@ -729,10 +735,17 @@ def _assets(result: Evaluation) -> list[str]:
     return [str(asset) for asset in dict.fromkeys(result.time_series.assets["asset"])]
 
 
-def _fingerprint(factor: pd.DataFrame | pd.Series, prices: pd.DataFrame) -> str:
-    """Return a SHA-256 over the tables' values, indexes and column labels."""
+def _fingerprint(
+    factor: pd.DataFrame | pd.Series, prices: pd.DataFrame, cash_flows: pd.DataFrame | None = None
+) -> str:
+    """Return a SHA-256 over the tables' values, indexes and column labels.
+
+    Cash flows enter only when given, so a fingerprint without them is the one earlier versions
+    wrote for the same factor and prices.
+    """
     digest = hashlib.sha256()
-    for table in (factor, prices):
+    tables = (factor, prices) if cash_flows is None else (factor, prices, cash_flows)
+    for table in tables:
         digest.update(pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes())
         if isinstance(table, pd.DataFrame):
             digest.update(np.asarray(table.columns, dtype=str).tobytes())

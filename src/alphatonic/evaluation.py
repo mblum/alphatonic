@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -52,15 +52,22 @@ class Evaluation:
     """Time-series results. `None` only for older saved or manually constructed evaluations."""
 
     forward_returns: dict[int, pd.DataFrame] = field(default_factory=dict, repr=False)
-    """The labels by horizon, as returns. Empty after [`load`][alphatonic.Evaluation.load]."""
+    """The labels by horizon, as returns: total returns when `returns` is `total`. Empty after
+    [`load`][alphatonic.Evaluation.load]."""
 
     volatility: pd.DataFrame | None = field(default=None, repr=False)
-    """The ex-ante volatility of a one-bar return on the evaluation grid, when a target is
-    `vol_scaled`: that target is `forward_returns[h] / (volatility * sqrt(h))`. `None` otherwise
-    and after [`load`][alphatonic.Evaluation.load]."""
+    """The ex-ante volatility of a one-bar return (a total return when `returns` is `total`) on
+    the evaluation grid, when a target is `vol_scaled`: that target is
+    `forward_returns[h] / (volatility * sqrt(h))`. `None` otherwise and after
+    [`load`][alphatonic.Evaluation.load]."""
 
     persistence: PersistenceEvaluation | None = None
     """Signal persistence tables; absent in evaluations saved before format 3."""
+
+    returns: Literal["price", "total"] = "price"
+    """What the labels are: `price` returns, or `total` returns that include the `cash_flows`
+    passed to [`evaluate`][alphatonic.evaluate]. Evaluations saved before format 6 predate
+    cash flows and load as `price`."""
 
     def __repr__(self) -> str:
         """Describe the evaluation without printing its tables."""
@@ -141,9 +148,9 @@ class Evaluation:
 
         Returns:
             A dictionary with `format` (`"alphatonic.evaluation"`), `format_version`,
-            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, and the
-            tables under `cross_section`, `time_series` and `persistence` (the last two `None`
-            when the evaluation lacks them).
+            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `returns` (`"price"`
+            or `"total"`), `metrics`, and the tables under `cross_section`, `time_series` and
+            `persistence` (the last two `None` when the evaluation lacks them).
         """
         from alphatonic import __version__
 
@@ -158,6 +165,7 @@ class Evaluation:
             "start": jsonable(self.start),
             "end": jsonable(self.end),
             "bar_seconds": jsonable(self.bar),
+            "returns": self.returns,
             "metrics": self.metrics(),
             "cross_section": tables(
                 {"summary": self.summary, "periods": self.periods, "quantiles": self.quantiles}
@@ -251,6 +259,7 @@ def evaluate(
     prices: pd.DataFrame,
     config: EvaluationConfig | None = None,
     *,
+    cash_flows: pd.DataFrame | None = None,
     progress: ProgressFactory = silent,
     **options: Any,
 ) -> Evaluation:
@@ -264,6 +273,12 @@ def evaluate(
     time-series IC with the return divided by the asset's ex-ante volatility over the horizon;
     `target` and `time_series.target` choose. Timestamps are read as UTC when they are naive.
 
+    The label is the price return unless `cash_flows` are given, such as the funding of
+    perpetual futures or dividends. Then it is the total return, which compounds the one-bar
+    total returns `prices[k] / prices[k - 1] - 1 + cash_flows[k]` over the bars of the horizon,
+    the volatility of `vol_scaled` targets is that of the one-bar total returns, and the result
+    records `returns="total"`.
+
     Options come either as an [`EvaluationConfig`][alphatonic.EvaluationConfig] or as keyword
     arguments with the names of its fields, not both.
 
@@ -273,6 +288,14 @@ def evaluate(
             `NaN` (and infinity) mean no score.
         prices: Prices with one row per bar and one column per asset.
         config: The evaluation options.
+        cash_flows: What a long position of one unit receives over the bar that ends at each
+            row, as a fraction of the previous row's price, in the layout of `prices`: positive
+            when it receives (a dividend on its ex-date, funding paid to longs), negative when it
+            pays (funding paid by longs). Every priced asset needs a column. `0` means nothing
+            was paid; `NaN`, or a row that `prices` has and `cash_flows` lacks, means unknown,
+            and every label whose path crosses that bar is missing. Values must sit on price
+            rows and be finite, and no bar's total return may be -100% or less. `None`, the
+            default, gives price returns.
         progress: A progress display; see `alphatonic.progress`. Silent by default.
         **options: Fields of `EvaluationConfig`, such as `horizons=[1, 5, 21]`.
 
@@ -282,6 +305,10 @@ def evaluate(
     Raises:
         TypeError: If an input has the wrong type or index.
         ValueError: If an input is malformed or the options are invalid.
+
+    Warns:
+        UserWarning: If factor assets have no prices, or cash flows are unknown on priced bars
+            of the window.
 
     Examples:
         ```python
@@ -293,13 +320,25 @@ def evaluate(
         horizons = result.summary.loc[result.summary.method == "spearman", "horizon"].tolist()
         print(horizons)  # [1, 5]
         ```
+
+        Total returns of perpetual futures whose longs pay one basis point of funding per bar:
+
+        ```python
+        import pandas as pd
+
+        funding = pd.DataFrame(-0.0001, index=prices.index, columns=prices.columns)
+        options = {"horizons": [1, 5], "time_series": {"bootstrap_samples": 0}}
+        total = evaluate(factor, prices, cash_flows=funding, **options)
+        print(total.returns)  # total
+        ```
     """
     if config is not None and options:
         raise TypeError("pass either a config or keyword options, not both")
     config = config or EvaluationConfig(**options)
-    panel = prepare(factor, prices, config)
+    panel = prepare(factor, prices, config, cash_flows)
     labels = {
-        horizon: forward_returns(panel.prices, horizon, config.delay) for horizon in config.horizons
+        horizon: forward_returns(panel.prices, horizon, config.delay, cash_flows=panel.cash_flows)
+        for horizon in config.horizons
     }
     volatility, targets = _targets(labels, panel, config)
     periods, summary, quantiles = cross_sectional_ic(
@@ -326,6 +365,7 @@ def evaluate(
         forward_returns=labels,
         volatility=volatility,
         persistence=evaluate_persistence(panel.factor, panel.prices, config),
+        returns="price" if panel.cash_flows is None else "total",
     )
 
 
@@ -339,9 +379,9 @@ def _targets(
     }
     if "vol_scaled" not in kinds.values():
         return None, dict.fromkeys(kinds, labels)
-    volatility = bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
-        panel.prices.index
-    )
+    volatility = bar_volatility(
+        panel.history, config.vol_span, config.vol_min_bars, cash_flows=panel.cash_flows
+    ).reindex(panel.prices.index)
     scaled = {h: scale_by_volatility(label, volatility, h) for h, label in labels.items()}
     return volatility, {
         analysis: scaled if kind == "vol_scaled" else labels for analysis, kind in kinds.items()

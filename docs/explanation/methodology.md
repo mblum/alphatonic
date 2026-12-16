@@ -49,11 +49,59 @@ into a longer return, and a delisted or suspended asset has no labels across its
 end before `end`, so the final `d + h` bars have none. Non-finite returns (for example from a price
 that jumps from `1e-300` to `1e300`) are missing.
 
+### Total returns
+
+The price return leaves out what holding the asset pays or costs: the funding of perpetual futures,
+dividends. With `cash_flows`, the label is the total return of a long position instead. The cash
+flow $c_k$ is what the position receives over the bar from row $k-1$ to row $k$, as a fraction of
+$\text{price}_{k-1}$, so the one-bar total return is
+
+$$
+r_k = \frac{\text{price}_k + c_k\,\text{price}_{k-1}}{\text{price}_{k-1}} - 1
+= \frac{\text{price}_k}{\text{price}_{k-1}} - 1 + c_k,
+$$
+
+and the label compounds the bars of the horizon:
+
+$$
+\text{label}_t = \prod_{k=t+d+1}^{t+d+h} \left(1 + r_k\right) - 1.
+$$
+
+This is the standard holding-period total return: the cash paid over a period is added to the price
+at its end and divided by the price at its start, and returns over several periods compound
+([Tsay 2010, §1.1][tsay]). CRSP computes the holding-period total returns of its security files the
+same way, from the distributions whose ex-dates fall in the period ([CRSP][crsp]). Compounding
+reinvests each cash flow in the asset at the price of the bar that pays it, which is what the
+product says when written as
+
+$$
+\text{label}_t = \frac{\text{price}_{t+d+h}}{\text{price}_{t+d}}
+\prod_{k=t+d+1}^{t+d+h} \left(1 + c_k \frac{\text{price}_{k-1}}{\text{price}_k}\right) - 1,
+$$
+
+each factor being the units the cash buys at $\text{price}_k$. alphatonic computes it in this
+form, so zero cash flows give the price return exactly. Nothing else is added: no interest on cash
+or collateral.
+
+The path rule is unchanged, with cash flows treated like prices: the label needs a known cash flow
+for every bar its path crosses, rows $t+1$ through $t+d+h$, including the delay. An unknown cash
+flow (`NaN`) is never read as zero; the labels across it are missing. A cash flow that makes
+$1 + r_k \le 0$ would leave the holder with nothing or less, so the product would no longer be a
+return, and `evaluate` refuses it.
+
+For perpetual futures, funding is the periodic payment between longs and shorts that ties the
+contract's price to spot: longs pay shorts while the perpetual trades above it
+([He, Manela, Ross and von Wachter 2022][perpetuals]). It enters as a negative cash flow when longs
+pay. Over a bar a short earns $-r_k$: it pays the dividends a long receives and receives the funding
+a long pays, as it should. A borrow fee has no such symmetry: shorts pay it and longs do not receive
+it, so no label charges it to shorts alone (see
+[borrow fees](../how-to/prepare-inputs.md#borrow-fees)).
+
 ## Targets
 
-Each analysis correlates scores with a target derived from the forward-return label. The
-[target definitions](targets-and-scaling.md#volatility-scaled-targets) explain raw and
-volatility-scaled returns, their defaults and when a missing volatility estimate makes a target
+Each analysis correlates scores with a target derived from the forward-return label, a price or a
+total return. The [target definitions](targets-and-scaling.md#volatility-scaled-targets) explain raw
+and volatility-scaled returns, their defaults and when a missing volatility estimate makes a target
 missing: at the start, across gaps and while prices are unchanged.
 
 ## Cross-sectional evaluation
@@ -155,6 +203,15 @@ Its sampling rules and diagnostic definitions are maintained on that page.
 - Spearman, C. (1904). [The Proof and Measurement of Association between Two Things][spearman].
   *The American Journal of Psychology*, 15(1), 72–101. Basis of rank association.
 - Alphalens Reloaded. [Performance API][alphalens]. Software conventions for rank IC and buckets.
+- Tsay, R. S. (2010). [Analysis of Financial Time Series][tsay], 3rd edition. Wiley. §1.1 defines
+  one-period and multiperiod simple returns, and the simple return with a dividend payment.
+- CRSP. [CRSP Calculations and Index Methodologies][crsp]. Holding-period total returns of
+  securities, with distributions by ex-date.
+- He, S., Manela, A., Ross, O. and von Wachter, V. (2022). [Fundamentals of Perpetual
+  Futures][perpetuals]. arXiv:2212.06888. The funding payments of perpetual futures.
 
 [spearman]: https://doi.org/10.2307/1412159
 [alphalens]: https://alphalens.ml4trading.io/api-reference.html#alphalens.performance.factor_information_coefficient
+[tsay]: https://faculty.chicagobooth.edu/ruey-s-tsay/research/analysis-of-financial-time-series
+[crsp]: https://crsp.org/wp-content/uploads/guides/CRSP_Calculations_and_Index_Methodologies.pdf
+[perpetuals]: https://arxiv.org/abs/2212.06888

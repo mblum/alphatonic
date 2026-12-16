@@ -12,7 +12,7 @@ progress utilities live in the submodules shown below.
 
 ::: alphatonic.Evaluation
     options:
-      members: [config, start, end, bar, periods, summary, quantiles, time_series, persistence, forward_returns, volatility, ic, monthly_ic, metrics, to_dict, save, load, render_tearsheet, tearsheet]
+      members: [config, start, end, bar, returns, periods, summary, quantiles, time_series, persistence, forward_returns, volatility, ic, monthly_ic, metrics, to_dict, save, load, render_tearsheet, tearsheet]
 
 ::: alphatonic.TimeSeriesEvaluation
     options:

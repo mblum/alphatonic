@@ -27,7 +27,7 @@ def test_roundtrip_every_table_metadata_and_deterministic_gzip(result, tmp_path)
     json.dumps(loaded.to_dict(), allow_nan=False)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_immutable_historical_evaluations_readable(version):
     result = Evaluation.load(DATA / f"v{version}")
     assert result.periods.n_pairs.tolist() == [3, 0]
@@ -36,6 +36,42 @@ def test_immutable_historical_evaluations_readable(version):
     assert result.time_series is None and result.persistence is None
     if version == 1:
         assert result.config.target == result.config.time_series.target == "return"
+    # Formats 1 to 5 predate cash flows: their labels were price returns.
+    assert result.returns == ("total" if version == 6 else "price")
+
+
+@pytest.mark.parametrize("returns", ["price", "total"])
+def test_returns_kind_is_saved_and_loaded(panel, config, tmp_path, returns):
+    from alphatonic import evaluate
+
+    x, p = panel
+    flows = None if returns == "price" else p * 0 - 0.0001
+    result = evaluate(x, p, config, cash_flows=flows)
+    result.save(tmp_path)
+    metadata = json.loads((tmp_path / "evaluation.json").read_text())
+    assert metadata["format_version"] == 6 and metadata["returns"] == returns
+    loaded = Evaluation.load(tmp_path)
+    assert loaded.returns == returns
+    same_frame(loaded.summary, result.summary)
+    # Tables without metadata predate the record, as do formats 1 to 5.
+    (tmp_path / "evaluation.json").unlink()
+    assert Evaluation.load(tmp_path, result.config).returns == "price"
+
+
+@pytest.mark.parametrize("value", [None, "excess", 1])
+def test_format_6_without_a_known_returns_kind_is_refused(tmp_path, value):
+    import shutil
+
+    shutil.copytree(DATA / "v6", tmp_path / "v6")
+    metadata = tmp_path / "v6" / "evaluation.json"
+    data = json.loads(metadata.read_text())
+    if value is None:
+        del data["returns"]
+    else:
+        data["returns"] = value
+    metadata.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="returns .*expected 'price' or 'total'"):
+        Evaluation.load(tmp_path / "v6")
 
 
 def test_metadata_errors_missing_tables_fallback_and_compressed_preference(result, tmp_path):

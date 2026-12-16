@@ -41,7 +41,9 @@ ends with them and the record says so.
 
 `context` holds facts the study cannot know, such as how returns were adjusted or which checks the
 signal passed. They appear in the tearsheet and as columns of the board. `versions` records your own
-code's version next to alphatonic's.
+code's version next to alphatonic's. Funding and dividends need no `context`: pass them as
+[`cash_flows`](prepare-inputs.md#cash-flows-funding-and-dividends), and the trial's tables record
+that its labels are total returns, its tearsheet shows it, and its data fingerprint covers them.
 
 ## Compare the trials
 

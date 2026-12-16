@@ -46,6 +46,8 @@ MONTHLY_COLUMNS = {
     "boundary_excluded": "Boundary exclusions",
     "status": "Sample status",
 }
+RETURNS = {"price": "Price returns", "total": "Total returns, with cash flows"}
+"""How the specification describes the labels of an evaluation, by `Evaluation.returns`."""
 COUNT_COLUMNS = frozenset({"lag", "quantile", "boundary_excluded"})
 """Detail-table columns of whole numbers besides those named `n_*`, even when stored as floats."""
 PERSISTENCE_SCOPES = {"cs": "Cross-section", "quantile": "Score buckets", "ts": "Time series"}
@@ -498,6 +500,7 @@ def render_tearsheet(
             cs_metrics=_metrics(evaluation, time_series=False),
             ts_metrics=_metrics(evaluation, time_series=True),
             targets=_targets(config),
+            returns=RETURNS[evaluation.returns],
             window=f"{evaluation.start:%Y-%m-%d %H:%M} → {evaluation.end:%Y-%m-%d %H:%M}",
             options=options,
             cs_available=cs_available,
