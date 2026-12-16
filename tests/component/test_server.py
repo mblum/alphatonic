@@ -89,3 +89,17 @@ def test_finished_record_without_tables_has_no_report(panel, config, tmp_path):
     shutil.rmtree(tmp_path / trial.id / "tables")
     assert server.respond(s, f"/{trial.id}/tearsheet.html?render").status == 404
     assert server.respond(s, f"/{trial.id}/arbitrary.csv").status == 404
+
+
+def test_json_and_list_sort_a_numeric_context_column_by_value(panel, config, tmp_path):
+    s = Study(tmp_path)
+    for scalar in (9, 100, 10):
+        s.evaluate(*panel, config, signal="scaled", context={"Scalar": scalar})
+    for order, expected in [("asc", [9, 10, 100]), ("desc", [100, 10, 9])]:
+        response = server.respond(s, f"/study.json?sort=Scalar&order={order}")
+        trials = json.loads(response.body)["trials"]
+        # JSON numbers, which text would order 10, 100, 9.
+        assert [trial["context"]["Scalar"] for trial in trials] == expected
+    page = server.respond(s, "/?sort=Scalar&order=desc").body.decode("utf-8")
+    cells = [page.index(f'<td class="number subtle">{value}</td>') for value in (100, 10, 9)]
+    assert cells == sorted(cells)

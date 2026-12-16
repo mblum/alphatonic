@@ -21,16 +21,30 @@ from the tables when it is asked for.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections import Counter
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, Literal, cast
+from typing import Annotated, Any, Final, Literal, cast
 from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    Strict,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    model_validator,
+)
+from pydantic.types import AllowInfNan
 
 from alphatonic.config import EvaluationConfig, _utc
 from alphatonic.evaluation import Evaluation, evaluate
@@ -52,8 +66,9 @@ TABLES: Final = "tables"
 IDENTIFIER: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 """What a trial identifier may look like, so that one never names a path outside the study."""
 
-FORMAT_VERSION: Final = 1
-"""Version of the record layout this module writes and reads."""
+FORMAT_VERSION: Final = 2
+"""Version of the record layout this module writes. It also reads format 1, whose context values
+are all strings; format 2 lets them be numbers and booleans too."""
 
 BOARD_COLUMNS: Final = (
     "created_at",
@@ -133,6 +148,10 @@ metrics that hold its `_lower` and `_upper` ends."""
 Sample = Literal["in_sample", "holdout"]
 """Which side of the holdout boundary a trial evaluated."""
 
+ContextValue = StrictStr | StrictBool | StrictInt | Annotated[float, Strict(), AllowInfNan(False)]
+"""A value of a trial's context: a string, a boolean, an integer or a finite float. A record keeps
+each as it was given, so `20` stays a number and `"20"` text."""
+
 
 class HoldoutError(ValueError):
     """Refuse a window that crosses the holdout boundary from the side it was asked for."""
@@ -146,14 +165,15 @@ class Trial(BaseModel):
     """The record of one evaluation: what was evaluated, on which sample, and its metrics.
 
     Fields this version does not know are ignored when a record is read, so a record written by
-    another tool with the same core fields still counts as a trial. A record of another
-    `format_version` is unreadable.
+    another tool with the same core fields still counts as a trial. Records of formats 1 and 2 are
+    read; a record of another `format_version` is unreadable.
     """
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
-    format_version: Literal[1] = FORMAT_VERSION
-    """Version of the record layout."""
+    format_version: Literal[1, 2] = FORMAT_VERSION
+    """Version of the record layout: 2 for a new trial, 1 for one recorded before context values
+    could be numbers."""
 
     id: str
     """Identifier, which is also the name of the trial's directory."""
@@ -204,9 +224,10 @@ class Trial(BaseModel):
     versions: dict[str, str | None] = Field(default_factory=dict)
     """Versions of alphatonic and of whatever the caller names, such as its own code."""
 
-    context: dict[str, str] = Field(default_factory=dict)
+    context: dict[str, ContextValue] = Field(default_factory=dict)
     """Facts the caller supplied, such as how returns were adjusted or what checks the signal
-    passed, shown in the tearsheet and the board."""
+    passed, shown in the tearsheet and the board. Each value is a string, a finite number (an
+    `int` or a `float`) or a boolean, as it was given; a record of format 1 holds strings only."""
 
     note: str | None = None
     """The researcher's note, such as why this variant was run."""
@@ -315,7 +336,7 @@ class Study:
         family: str | None = None,
         parameters: dict[str, JsonValue] | None = None,
         holdout: bool = False,
-        context: dict[str, str] | None = None,
+        context: Mapping[str, str | int | float | bool] | None = None,
         versions: dict[str, str | None] | None = None,
         note: str | None = None,
         report: bool = False,
@@ -338,8 +359,12 @@ class Study:
                 under different names a common family so that they are counted together.
             parameters: The signal's parameters, recorded and shown under the title.
             holdout: Evaluate the holdout period. Each such evaluation is counted.
-            context: Labelled facts to record and show, such as `{"Returns": "net of funding"}`.
-                Keys must differ from the columns of [`board`][alphatonic.Study.board].
+            context: Labelled facts to record and show, such as
+                `{"Returns": "net of funding", "Forecast scalar": 20, "Neutralised": True}`. A value
+                is a string, a finite number (an `int` or a `float`) or a boolean, and is recorded
+                as given: a number stays a number, so the board sorts its column by value. NumPy
+                numbers and booleans are recorded as Python ones. Keys must differ from the
+                columns of [`board`][alphatonic.Study.board].
             versions: Versions to record next to alphatonic's, such as your code's commit.
             note: A note stored with the trial.
             report: Also write the tearsheet into the trial's directory. By default it is not
@@ -353,8 +378,10 @@ class Study:
 
         Raises:
             HoldoutError: If the window crosses the holdout boundary.
-            TypeError: If an input has the wrong type, or both `config` and options are given.
-            ValueError: If an input, an option or a context key is invalid.
+            TypeError: If an input or a context value has the wrong type, or both `config` and
+                options are given.
+            ValueError: If an input, an option or a context key is invalid, or a context value is
+                `NaN` or infinite.
         """
         if config is not None and options:
             raise TypeError("pass either a config or keyword options, not both")
@@ -362,6 +389,7 @@ class Study:
         clashes = sorted(set(context or {}) & {"id", *BOARD_COLUMNS})
         if clashes:
             raise ValueError(f"context keys {clashes} are board columns; rename them")
+        facts = _context(context or {})
         start, end = self.window(config.start, config.end, holdout=holdout)
         data_end = _data_end(prices)
         if data_end is not None:
@@ -393,7 +421,7 @@ class Study:
             bar_seconds=None if result.bar is None else result.bar.total_seconds(),
             data_fingerprint=_fingerprint(factor, prices),
             versions={"alphatonic": _version(), **(versions or {})},
-            context=context or {},
+            context=facts,
             note=note,
             metrics=result.metrics(),
         )
@@ -482,6 +510,13 @@ class Study:
         each p-value on its own. The count is a lower bound on the alternatives tried, because
         variants run outside the study, or abandoned before evaluation, are not in it.
 
+        A context column takes the kind of its values, ignoring the trials without the key, which
+        have a missing value: integers make an `Int64` column and numbers that include a float a
+        `float64` one, which sort by value, and booleans a `boolean` one, which sorts `False`
+        first. Strings make a column of text. A column that mixes kinds, such as `"20"` from a
+        format-1 record and `20`, holds objects and sorts by each value as the tearsheet shows it,
+        so `10` comes before `9`.
+
         Args:
             horizon: Horizon of the statistics, in bars; default: the smallest horizon of any
                 trial.
@@ -515,9 +550,9 @@ class Study:
         time-series rank IC as `ts_ci_lower` and `ts_ci_upper` and of its time-series cosine IC as
         `ts_cosine_ci_lower` and `ts_cosine_ci_upper`. Each is `None` when the trial has no
         inference at the horizon, and the time-series ones when the bootstrap was off. Missing
-        statistics are `None`, timestamps are ISO 8601 strings in UTC, and
-        `json.dumps(..., allow_nan=False)` succeeds. The results reference describes
-        the layout.
+        statistics are `None`, timestamps are ISO 8601 strings in UTC, context values are JSON
+        strings, numbers and booleans as recorded, and `json.dumps(..., allow_nan=False)`
+        succeeds. The results reference describes the layout.
 
         Args:
             horizon: Horizon of the statistics, in bars; default: the smallest of any trial.
@@ -647,13 +682,33 @@ class Study:
         numbers = [*_STATISTICS, *_ADJUSTED]
         board[numbers] = board[numbers].astype(float)
         board["assets"] = board["assets"].astype("Int64")
+        mixed: set[str] = set()
+        for key in keys:
+            values = [trial.context.get(key) for trial in trials]
+            if all(isinstance(value, str) for value in values if value is not None):
+                continue  # Text, typed by pandas as before.
+            column = _context_column(values)
+            if column is None:
+                mixed.add(key)
+                board[key] = board[key].astype(object)
+            else:
+                board[key] = column.set_axis(board.index)
         if sort is None:
             return board
         if sort not in board.columns or sort == "parameters":
             names = ", ".join(column for column in board.columns if column != "parameters")
             raise ValueError(f"cannot sort by {sort!r}; sort by one of {names}")
         reverse = sort in DESCENDING if descending is None else descending
-        return board.sort_values(sort, ascending=not reverse, na_position="last", kind="stable")
+        return board.sort_values(
+            sort,
+            ascending=not reverse,
+            na_position="last",
+            kind="stable",
+            # A column of mixed kinds has no order of values, so it sorts by the text it shows.
+            key=(lambda column: column.map(_context_text, na_action="ignore"))
+            if sort in mixed
+            else None,
+        )
 
     def _scan(self) -> tuple[list[Trial], list[Path]]:
         trials, unreadable = [], []
@@ -681,7 +736,7 @@ class Study:
             "Assets": _assets_line(trial.assets),
             "Sample": "holdout" if trial.sample == "holdout" else "in sample",
             "Trials": trials,
-            **trial.context,
+            **{name: _context_text(value) for name, value in trial.context.items()},
         }
         if trial.note:
             context["Note"] = trial.note
@@ -699,6 +754,72 @@ class Study:
         if self.name:
             options["context"] = {"Study": self.name, **context}
         return options
+
+
+def _context_text(value: str | int | float | bool) -> str:
+    """Write a context value as the tearsheet and the list of trials show it.
+
+    Text is shown as it is, booleans as `True` and `False`, and integers with every digit. A
+    float is shown to 12 significant digits without trailing zeros, which hides the error of
+    binary arithmetic (`0.1 + 0.2` is `0.3`, not `0.30000000000000004`) but keeps every digit of
+    a number written with up to 12; it is written with an exponent below 0.0001 and from 10^12.
+    """
+    if isinstance(value, float):
+        return f"{value:.12g}"
+    return str(value)
+
+
+def _context(context: Mapping[str, Any]) -> dict[str, str | int | float | bool]:
+    """Check the caller's context values, and return them with NumPy scalars as Python values.
+
+    Raises:
+        TypeError: If a value is not a string, a number or a boolean.
+        ValueError: If a number is `NaN` or infinite, which a record cannot hold.
+    """
+    checked: dict[str, str | int | float | bool] = {}
+    for key, value in context.items():
+        if isinstance(value, str):
+            checked[key] = str(value)
+        elif isinstance(value, bool | np.bool_):
+            checked[key] = bool(value)
+        elif isinstance(value, int | np.integer) and not isinstance(value, np.timedelta64):
+            checked[key] = int(value)
+        elif isinstance(value, float | np.floating):
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError(
+                    f"the context value of {key!r} is {number}; give a finite number, because "
+                    f"NaN and infinities cannot be recorded"
+                )
+            checked[key] = number
+        else:
+            kind = "None" if value is None else f"a {type(value).__name__}"
+            raise TypeError(
+                f"the context value of {key!r} is {kind}; give a string, a finite number (int or "
+                f"float) or a boolean"
+            )
+    return checked
+
+
+def _context_column(values: list[str | int | float | bool | None]) -> pd.Series | None:
+    """The board's column for one context key, from its value in each trial (`None`: no key).
+
+    Booleans make a `boolean` column, integers an `Int64` one, and numbers with a float a
+    `float64` one. A mix of kinds, or an integer too large for a float, is `None`: the column
+    holds objects and sorts as text.
+    """
+    given = [value for value in values if value is not None]
+    if all(isinstance(value, bool) for value in given):
+        return pd.Series(values, dtype="boolean")
+    if any(isinstance(value, bool | str) for value in given):
+        return None
+    integers = all(isinstance(value, int) for value in given)
+    for dtype in ("Int64", "float64") if integers else ("float64",):
+        try:
+            return pd.Series([np.nan if value is None else value for value in values], dtype=dtype)
+        except OverflowError:  # Beyond 64 bits, or beyond the largest float.
+            continue
+    return None
 
 
 def _slug(name: str) -> str:

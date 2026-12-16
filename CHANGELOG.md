@@ -6,6 +6,28 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A study's context values can be numbers and booleans as well as text, such as
+  `context={"Forecast scalar": 20, "Neutralised": True}`, and are recorded as given. `Study.board()`
+  gives a context column of numbers a numeric type and one of booleans the `boolean` type, so
+  `sort=` orders them by value (9 before 10, `False` before `True`) instead of as text.
+  `Study.to_dict()` and `/study.json` give them as JSON numbers and booleans. The list of trials
+  that `alphatonic serve` shows sorts such a column by value and aligns it right, and the
+  tearsheet and the list show a float to 12 significant digits (`0.3`, not `0.30000000000000004`).
+  A column that mixes kinds, such as text from an older record and a number from a newer one,
+  sorts as the text shown.
+
+### Changed
+
+- New trial records are written in format 2, which allows numbers and booleans in `context`.
+  alphatonic 0.4 and earlier list these records as unreadable. Records of format 1 remain readable,
+  and their context values stay text.
+- A context value that is not a string, a finite number or a boolean, such as `None`, a list or
+  `NaN`, is refused before the evaluation runs, with a `TypeError` (or a `ValueError` for `NaN`
+  and infinities) that says what is accepted. A value other than a string used to fail with a
+  `ValidationError` after the evaluation.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

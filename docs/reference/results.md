@@ -178,9 +178,10 @@ count), `cs_ic`, `cs_z`, `cs_p`, `adjusted_p`, `ts_ic`, `ts_t`, `ts_p`, `ts_adju
 `cs_ci_upper` (the Newey–West normal-approximation interval of the evaluation, null where it has no
 inference at that horizon); the 95% block-bootstrap intervals of the mean over assets of `ts_ic` as
 `ts_ci_lower` and `ts_ci_upper`, and of `ts_cosine` as `ts_cosine_ci_lower` and
-`ts_cosine_ci_upper` (null where the bootstrap was off or had too few draws); its `context` as an object; and `files`, the paths of its
-`record` and `tearsheet` relative to the study's directory. `tearsheet` is null if the trial has
-neither a stored tearsheet nor tables to draw one from.
+`ts_cosine_ci_upper` (null where the bootstrap was off or had too few draws); its `context` as an
+object whose values are JSON strings, numbers and booleans as the record holds them; and `files`,
+the paths of its `record` and `tearsheet` relative to the study's directory. `tearsheet` is null if
+the trial has neither a stored tearsheet nor tables to draw one from.
 
 ## Files written by `save`
 
@@ -211,7 +212,7 @@ without `family` is counted under its `signal`.
 
 | Field | Contents |
 | --- | --- |
-| `format_version` | 1. |
+| `format_version` | 2. Format 1, written by alphatonic 0.4 and earlier, remains readable; its context values are all strings. alphatonic 0.4 and earlier list a record of format 2 as unreadable. |
 | `id`, `created_at` | Identifier and creation time (UTC). |
 | `signal`, `family`, `summary`, `parameters` | What was evaluated, the name its trials are counted under, a one-line description, the parameters. |
 | `sample`, `holdout_start` | `in_sample` or `holdout`, and the study's holdout boundary at the time. |
@@ -219,7 +220,7 @@ without `family` is counted under its `signal`.
 | `assets`, `bar_seconds` | The assets of the price table, and the bar spacing (null if irregular). |
 | `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, including rows outside the evaluation window. It does not store the data. |
 | `versions` | alphatonic's version and any the caller added. |
-| `context`, `note` | Facts and a note supplied by the caller. |
+| `context`, `note` | Facts and a note supplied by the caller. A context value is a string, a finite number or a boolean, as given; never null, `NaN` or infinite. A record with any other value is unreadable. |
 | `metrics` | The flat metrics above. |
 
 `Study.board(horizon)` has one row per trial, indexed by `id`: `created_at`, `signal`, `family`,
@@ -230,6 +231,22 @@ Spearman IC, its t-statistic, its p-value, and that p-value times `trials`, at m
 `ts_cosine_t`, `ts_cosine_p` and `ts_cosine_adjusted_p` (the same for the cosine), `ts_timing` (the
 cosine's timing part), `trials` and `holdout_uses` (per family), `note`, and one column per context
 key.
+
+A context column is missing (`NaN` or `<NA>`) for each trial without its key, and its type depends
+on the values the other trials give:
+
+| Values | Column | Sorts |
+| --- | --- | --- |
+| Integers | `Int64` (`float64` if one is beyond 64 bits) | By value. |
+| Numbers, at least one a float | `float64` | By value. |
+| Booleans | `boolean` | `False` first. |
+| Strings | `object` (`str` with pandas 3) | By code point, capitals first. |
+| A mix, such as `"20"` from a format-1 record and `20` | `object` | As the text shown, so `10` before `9`. |
+
+Missing values come last in either direction. The tearsheet and the list of trials show text as it
+is, booleans as `True` and `False`, integers in full, and floats to 12 significant digits without
+trailing zeros, with an exponent below 0.0001 and from 10¹² (`1e-05`), so `0.1 + 0.2` shows as
+`0.3`. The record and `Study.to_dict` keep every digit.
 
 ## Signal persistence
 

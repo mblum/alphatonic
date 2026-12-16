@@ -27,7 +27,7 @@ for window in (1, 5, 20):
         prices,
         signal="smoothed",
         parameters={"window": window},
-        context={"Returns": "close to close"},
+        context={"Returns": "close to close", "Costs (bp)": 2},
         note="how much smoothing helps",
         horizons=[5],
         time_series={"bootstrap_samples": 0},
@@ -40,7 +40,9 @@ interrupted calls without a record are not counted. An in-sample evaluation ends
 ends with them and the record says so.
 
 `context` holds facts the study cannot know, such as how returns were adjusted or which checks the
-signal passed. They appear in the tearsheet and as columns of the board. `versions` records your own
+signal passed. They appear in the tearsheet and as columns of the board. A value is a string, a
+finite number or a boolean. Record a number as a number (`2`, not `"2"`): the board then sorts its
+column by value, with 9 before 10, where text would put `"10"` first. `versions` records your own
 code's version next to alphatonic's.
 
 ## Compare the trials
@@ -76,6 +78,18 @@ print(study.board()["trials"].tolist())
 The count is a lower bound on what you tried: variants you ran outside the study, or dropped before
 evaluating them, are not in it. Never delete a trial's directory to tidy up; removing the failures
 makes the survivors look better than they are.
+
+Sort by a context key as by any other column. A key whose values are all numbers sorts by value, and
+one whose values are all booleans puts `False` first; trials without the key come last:
+
+```python
+print(study.board(sort="Costs (bp)")[["signal", "Costs (bp)", "cs_ic"]])
+```
+
+A key whose values mix kinds sorts as text, by each value as the tearsheet shows it, so `10` comes
+before `9`. Trials recorded by alphatonic 0.4 or earlier hold every context value as text, and a
+study never rewrites them: if newer trials record a number under the same key, its column mixes
+kinds. Record the number under a new key to sort those trials by value.
 
 ## Compute the signal from data before the window
 
@@ -165,7 +179,9 @@ alternatives tried, and the page says so while the trial count is hidden. A colu
 sorted by (other than `created_at`) stays visible in every view.
 
 Sort by any column but an interval from its heading; when the column is a statistic the rows are numbered from its
-best value, with equal values sharing a rank. While the table fits the window, its headings stay in
+best value, with equal values sharing a rank. A context key has no heading until the list is sorted
+by it, so put it in the address, such as `?sort=Costs%20(bp)`; its column is then shown, aligned
+right when every value is a number. While the table fits the window, its headings stay in
 view as the rows scroll. Choose the horizon above the table: up to six horizons are buttons, and
 more are a menu that gives the number of trials evaluated at each. A trial that was not evaluated
 at the chosen horizon has no statistic there, so the page counts such trials above the table and
@@ -216,5 +232,6 @@ trials.
 
 `study.trials()` returns completed trials newest first. It skips directories without a
 `record.json`: evaluations that did not finish. Records that exist but cannot be read are listed by
-`unreadable`. The files and fields are described in [results and
+`unreadable`. alphatonic 0.4 and earlier read only the first format of a record, so they list the
+records of newer versions there. The files and fields are described in [results and
 metrics](../reference/results.md#files-written-by-a-study).

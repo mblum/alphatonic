@@ -185,3 +185,69 @@ def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
     assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
     assert 'title="Newey–West 95% interval of the rank IC"' in page
     assert "Signal" in render_board(study, sort="cs_ci")
+
+
+class Columns(HTMLParser):
+    """The class and text of each heading, and of each cell of each trial's row, in order."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.headings = []
+        self.rows = []
+        self.cell = None
+        self.feed(text)
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "tr" and "trial" in (values.get("class") or "").split():
+            self.rows.append([])
+        elif tag == "tr":
+            self.rows.append(None)
+        if tag == "th" and values.get("scope") == "col":
+            self.cell = [values.get("class") or "", ""]
+            self.headings.append(self.cell)
+        elif tag == "td" and self.rows and self.rows[-1] is not None:
+            self.cell = [values.get("class") or "", ""]
+            self.rows[-1].append(self.cell)
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell[1] += data.strip()
+
+    def handle_endtag(self, tag):
+        if tag in ("th", "td"):
+            self.cell = None
+
+    def column(self, heading):
+        """The class of a column's heading, and the class and text of its cells, row by row."""
+        names = [text for _, text in self.headings]
+        position = names.index(heading)
+        trials = [row for row in self.rows if row is not None]
+        # The signal is a row heading, so the cells start at the second column.
+        return self.headings[position][0], [tuple(row[position - 1]) for row in trials]
+
+
+def test_board_aligns_numeric_context_and_sorts_it_by_value(panel, config, tmp_path):
+    study = Study(tmp_path)
+    for scalar, cap, neutral in [(9, 0.1 + 0.2, True), (100, 2.5, False), (10, 1, True)]:
+        context = {"Scalar": scalar, "Cap": cap, "Neutral": neutral, "Universe": "five assets"}
+        study.evaluate(*panel, config, signal="scaled", context=context)
+
+    # Numbers are right-aligned like the statistics and in the order of their values.
+    heading, cells = Columns(render_board(study, sort="Scalar")).column("Scalar ▲")
+    assert heading == "number"
+    assert cells == [("number subtle", "9"), ("number subtle", "10"), ("number subtle", "100")]
+    heading, cells = Columns(render_board(study, sort="Scalar", order="desc")).column("Scalar ▼")
+    assert [text for _, text in cells] == ["100", "10", "9"]
+    # A float is shown without the noise of binary arithmetic; an integer among floats as is.
+    heading, cells = Columns(render_board(study, sort="Cap")).column("Cap ▲")
+    assert heading == "number" and [text for _, text in cells] == ["0.3", "1", "2.5"]
+    # Booleans and text are not numbers, so they stay on the left.
+    heading, cells = Columns(render_board(study, sort="Neutral")).column("Neutral ▲")
+    assert heading == "" and cells == [("subtle", "False"), ("subtle", "True"), ("subtle", "True")]
+    heading, cells = Columns(render_board(study, sort="Universe")).column("Universe ▲")
+    assert heading == "" and set(cells) == {("subtle", "five assets")}
+
+    page = render_board(study)
+    assert "<dt>Cap</dt><dd>0.3</dd>" in page and "<dt>Neutral</dt><dd>True</dd>" in page
+    assert "0.30000000000000004" not in page

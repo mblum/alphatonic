@@ -148,7 +148,7 @@
           {% elif key == 'bar' %}<td class="subtle">{{ trial.bar }}</td>
           {% elif key == 'assets' %}<td class="number subtle">{{ trial.assets if trial.assets else '–' }}</td>
           {% elif key == 'created_at' %}<td class="subtle" title="{{ trial.id }}">{{ when(trial.created_at) }}</td>
-          {% else %}<td class="subtle">{{ trial.context.get(key, '–') }}</td>
+          {% else %}<td class="{{ 'number subtle' if column.numeric else 'subtle' }}">{{ fact(trial.context[key]) if key in trial.context else '–' }}</td>
           {% endif %}
           {% endfor %}
         </tr>
@@ -179,7 +179,7 @@
                   <div><dt>Bars</dt><dd>{{ trial.bar }}</dd></div>
                   <div><dt>Assets</dt><dd>{{ trial.assets if trial.assets else '–' }}</dd></div>
                   <div><dt>Horizons</dt><dd>{{ trial.horizons | join(', ') }} bars{% if trial.delay %}, after a delay of {{ bars(trial.delay) }}{% endif %}</dd></div>
-                  {% for name, value in trial.context.items() %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+                  {% for name, value in trial.context.items() %}<div><dt>{{ name }}</dt><dd>{{ fact(value) }}</dd></div>{% endfor %}
                   <div><dt>Created</dt><dd>{{ when(trial.created_at) }} UTC</dd></div>
                   <div><dt>Identifier</dt><dd>{{ trial.id }}</dd></div>
                 </dl>

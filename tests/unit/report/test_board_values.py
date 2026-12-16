@@ -5,6 +5,7 @@ from alphatonic.report.board import (
     _chosen,
     _matches,
     _number,
+    _numeric,
     _p_value,
     _ranks,
     _varying,
@@ -93,3 +94,35 @@ def test_business_day_grid_requires_complete_weekdays(tmp_path, kind, expected):
     elif kind != "absent":
         pd.DataFrame({"timestamp": index}).to_csv(tmp_path / "ic_by_timestamp.csv", index=False)
     assert _business_day(tmp_path) is expected
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        ([20, 2.5, None], True),
+        ([0, -1], True),
+        ([20, True], False),
+        ([True, False], False),
+        ([20, "20"], False),
+        (["net"], False),
+        ([None], False),
+    ],
+    ids=["numbers", "integers", "with-boolean", "booleans", "with-text", "text", "absent"],
+)
+def test_board_aligns_a_context_column_only_when_every_value_is_a_number(values, expected):
+    trials = [{"context": {} if value is None else {"Scalar": value}} for value in values]
+    assert _numeric(trials, "Scalar") is expected
+
+
+@pytest.mark.parametrize(
+    "terms,expected",
+    [
+        (["0.3"], True),
+        (["0.30000000000000004"], False),
+        (["true"], True),
+        (["20"], True),
+    ],
+)
+def test_board_search_reads_context_values_as_the_page_shows_them(terms, expected):
+    trial = {**_trial("trend", {}), "context": {"Cap": 0.1 + 0.2, "Neutral": True, "Scalar": 20}}
+    assert _matches(trial, terms) is expected
