@@ -164,12 +164,43 @@ positive value that reflects what a holder received, if one exists. The library 
 so a total loss cannot be represented exactly. Do not replace it with an arbitrary small positive
 price; account for that outcome separately when assessing the strategy.
 
+### Restrict the universe at each bar
+
+Research universes change over time: an index adds and drops members, and a crypto universe is
+often the most traded perpetuals by trailing volume. Setting the scores of non-members to `NaN` is
+not enough. alphatonic would still count those assets as available in the cross-section, and
+expect their bars in the time series, so coverage would read low and assets would fail the
+time-series eligibility rules for bars you never meant to trade. Pass the membership as
+`universe`: a table of booleans with a row for every bar and a column per asset, `True` where the
+asset is a member at that bar.
+
+```python
+# The 10 most active assets by trailing absolute return, known at each bar's price.
+activity = (prices / prices.shift(1) - 1).abs().rolling(30).mean()
+universe = activity.rank(axis=1, ascending=False) <= 10
+result = evaluate(factor, prices, horizons=[5], universe=universe)
+print(result.periods.n_available.max())  # 10
+```
+
+Only members count: a non-member's score is ignored, the cross-section counts only members as
+available, and an asset's time-series IC uses the bars at which it is a member
+(`short_membership` when there are too few). A label still follows the asset's prices after it
+leaves the universe, because a position chosen while it was a member is held over the horizon.
+An asset without a column is never a member.
+
+Build membership from what was known at each bar. Today's index constituents applied to the past,
+or a volume ranking computed over the whole sample, reintroduce survivorship and look-ahead. If
+membership changes once a day and the bars are shorter, carry each day's membership to that day's
+bars, for example with `universe.reindex(prices.index, method="ffill")`, but only if it was known
+at the start of the day.
+
 ## Checklist
 
 - Prices are positive, sorted, unique in time, one column per asset.
 - The factor uses information available at the price of its row, or `delay` says otherwise.
 - Gaps are `NaN`, not forward-filled values and not missing rows (on 24/7 markets).
-- The universe includes assets that disappeared.
+- The universe includes assets that disappeared, and a changing universe is passed as
+  `universe`, built from what was known at each bar.
 - Prices start early enough to warm up the volatility estimate of vol-scaled targets (20 bars
   by default), or you accept a shorter first window.
 - For the time-series cosine, a score of zero means no position.

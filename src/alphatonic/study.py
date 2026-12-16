@@ -199,7 +199,7 @@ class Trial(BaseModel):
     """Spacing of the bars in seconds if regular, otherwise `None`."""
 
     data_fingerprint: str | None = None
-    """SHA-256 of the factor and price tables evaluated."""
+    """SHA-256 of the factor and price tables evaluated, and of the universe if one was given."""
 
     versions: dict[str, str | None] = Field(default_factory=dict)
     """Versions of alphatonic and of whatever the caller names, such as its own code."""
@@ -310,6 +310,7 @@ class Study:
         prices: pd.DataFrame,
         config: EvaluationConfig | None = None,
         *,
+        universe: pd.DataFrame | None = None,
         signal: str,
         summary: str | None = None,
         family: str | None = None,
@@ -332,6 +333,8 @@ class Study:
             factor: Scores, as for [`alphatonic.evaluate`][alphatonic.evaluate].
             prices: Prices, as for `alphatonic.evaluate`.
             config: The evaluation options.
+            universe: Point-in-time membership, as for `alphatonic.evaluate`. It enters the data
+                fingerprint.
             signal: Name of the signal, used in the identifier and the tearsheet's title.
             summary: One line saying what the signal bets on.
             family: Name to count the trial under; default: `signal`. Give variants of one idea
@@ -373,7 +376,7 @@ class Study:
             if end is not None and end > data_end:
                 end = data_end
         config = config.model_copy(update={"start": start, "end": end})
-        result = evaluate(factor, prices, config, progress=progress)
+        result = evaluate(factor, prices, config, universe=universe, progress=progress)
 
         created = datetime.now(UTC)
         trial = Trial(
@@ -391,7 +394,7 @@ class Study:
             delay=config.delay,
             assets=_assets(result),
             bar_seconds=None if result.bar is None else result.bar.total_seconds(),
-            data_fingerprint=_fingerprint(factor, prices),
+            data_fingerprint=_fingerprint(factor, prices, universe),
             versions={"alphatonic": _version(), **(versions or {})},
             context=context or {},
             note=note,
@@ -729,10 +732,15 @@ def _assets(result: Evaluation) -> list[str]:
     return [str(asset) for asset in dict.fromkeys(result.time_series.assets["asset"])]
 
 
-def _fingerprint(factor: pd.DataFrame | pd.Series, prices: pd.DataFrame) -> str:
-    """Return a SHA-256 over the tables' values, indexes and column labels."""
+def _fingerprint(
+    factor: pd.DataFrame | pd.Series, prices: pd.DataFrame, universe: pd.DataFrame | None = None
+) -> str:
+    """Return a SHA-256 over the tables' values, indexes and column labels.
+
+    The universe enters only when given, so evaluations without one keep their fingerprints.
+    """
     digest = hashlib.sha256()
-    for table in (factor, prices):
+    for table in (factor, prices) if universe is None else (factor, prices, universe):
         digest.update(pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes())
         if isinstance(table, pd.DataFrame):
             digest.update(np.asarray(table.columns, dtype=str).tobytes())

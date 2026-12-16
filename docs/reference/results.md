@@ -27,7 +27,7 @@ One row per timestamp and horizon, horizons in the configured order.
 | `timestamp` | The bar (UTC). |
 | `horizon` | Label length in bars. |
 | `spearman`, `pearson` | The IC at that timestamp, or `NaN`. |
-| `n_available` | Assets with a price at the timestamp. |
+| `n_available` | Assets with a price at the timestamp; with a `universe`, only its members. |
 | `n_signal` | Assets with a finite score. |
 | `n_pairs` | Assets with a finite score **and** a label. |
 | `pair_coverage` | `n_pairs / n_available`; `NaN` if no asset is available. It does not measure coverage of a historical universe. |
@@ -63,12 +63,12 @@ vol-scaled return when `target="vol_scaled"`. The buckets are retrospective.
 | `asset`, `horizon`, `method` | The row's keys. |
 | `window_start`, `window_end` | The half-open window `[start, end)`. |
 | `complete` | Whether the window lies fully inside the evaluation period. |
-| `n_expected` | Bars whose label ends inside the window and lies between the asset's first and last price. |
+| `n_expected` | Bars whose label ends inside the window and lies between the asset's first and last price; with a `universe`, only bars at which the asset is a member. |
 | `n_pairs` | Of those, bars with a finite score and label. |
 | `boundary_excluded` | Bars in the window whose label ends outside it. |
 | `pair_coverage` | `n_pairs / n_expected`; `NaN` when `n_expected` is 0. |
 | `long_fraction` | Share of the pairs with a positive score. |
-| `status` | `valid`, `partial_window`, `short_window`, `short_listing`, `insufficient_pairs`, `low_coverage`, then `constant_signal` or `constant_returns` for `spearman` and `pearson`, or `zero_signal` or `zero_returns` for `cosine` (first applicable). |
+| `status` | `valid`, `partial_window`, `short_window`, `short_listing`, `short_membership`, `insufficient_pairs`, `low_coverage`, then `constant_signal` or `constant_returns` for `spearman` and `pearson`, or `zero_signal` or `zero_returns` for `cosine` (first applicable). |
 | `first_pair`, `last_pair` | First and last bar with a pair. |
 | `ic` | The IC if `status` is `valid`, else `NaN`. |
 | `ic_timing`, `ic_static` | For `cosine`: the parts of `ic` due to the covariance and to the means; they add up to `ic`. `NaN` for the other methods. |
@@ -146,6 +146,7 @@ renaming, removing or reinterpreting one increments it.
 | `format_version`, `alphatonic_version` | The layout's version, and the version of alphatonic that wrote the document. |
 | `config` | The configuration, as `EvaluationConfig.model_validate` reads it back. |
 | `start`, `end`, `bar_seconds` | The window `[start, end)`, and the bar spacing (null for irregular grids). |
+| `universe` | Whether a point-in-time universe decided which assets counted. |
 | `metrics` | `result.metrics()`. |
 | `cross_section` | The tables `summary`, `periods` and `quantiles`. |
 | `time_series` | The tables `assets`, `monthly`, `rolling`, `summary` and `quantiles`, or null. |
@@ -186,7 +187,7 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, which records `universe`; formats 1 to 5 remain readable and had no universe: format 5 adds the `hac_*` columns to the time-series `assets` and `summary` tables, which earlier formats load without, format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`), `bar_seconds` (null for irregular grids) and `universe` (whether a point-in-time universe applied). |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |

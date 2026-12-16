@@ -137,6 +137,78 @@ def test_window_judges_each_asset_on_its_listed_bars(config, delay, expected, pa
     assert never.pair_coverage.isna().all()
 
 
+def test_window_counts_only_the_bars_at_which_an_asset_is_a_member(config):
+    # Twenty rows and a 2-bar horizon: labels from rows 0 to 17 end inside the window. Every
+    # asset is listed throughout; the universe decides which bars count.
+    index = pd.date_range("2024-01-01", periods=20, tz="UTC")
+    names = ["joins", "intermittent", "brief", "gap", "never"]
+    rng = np.random.default_rng(11)
+    x = pd.DataFrame(rng.normal(size=(20, 5)), index=index, columns=names)
+    y = pd.DataFrame(rng.normal(size=(20, 5)), index=index, columns=names)
+    rows = np.arange(20)
+    members = pd.DataFrame(
+        {
+            "joins": rows >= 6,
+            "intermittent": rows % 2 == 0,
+            "brief": rows <= 4,
+            "gap": np.full(20, True),
+            "never": np.full(20, False),
+        },
+        index=index,
+    )
+    y.iloc[4, 1] = np.nan  # a missing label while a member
+    y.iloc[3:9, 3] = np.nan  # six missing labels while a member
+    # As `evaluate` does, a non-member has no score.
+    x = x.where(members)
+    endpoints = pd.DatetimeIndex([*index[2:], pd.NaT, pd.NaT])
+    options = config.time_series.model_copy(
+        update={"min_horizons": 3, "min_pairs": 5, "min_coverage": 0.8}
+    )
+    table = window_table(
+        x,
+        y,
+        config.model_copy(update={"time_series": options}),
+        2,
+        index[0],
+        index[-1] + pd.Timedelta(1, "D"),
+        endpoints,
+        members=members,
+    )
+    # Member rows among the 18 labelled ones, and those with a pair.
+    expected = {"joins": 12, "intermittent": 9, "brief": 5, "gap": 18, "never": 0}
+    pairs = {"joins": 12, "intermittent": 8, "brief": 5, "gap": 12, "never": 0}
+    status = {
+        "joins": "valid",
+        "intermittent": "valid",
+        "brief": "short_membership",  # 5 member bars in the window, fewer than 3 horizons
+        "gap": "low_coverage",  # 12 of 18: a gap while a member still counts as missing
+        "never": "short_membership",
+    }
+    for name in names:
+        rows_of = table.loc[table.asset == name]
+        assert rows_of.n_expected.eq(expected[name]).all(), name
+        assert rows_of.n_pairs.eq(pairs[name]).all(), name
+        assert rows_of.status.eq(status[name]).all(), name
+        assert rows_of.boundary_excluded.eq(2).all()
+        for row in rows_of.itertuples():
+            a, b = x[name].iloc[:18].to_numpy(), y[name].iloc[:18].to_numpy()
+            valid = status[name] == "valid"
+            same_numbers([row.ic], [correlation(a, b, row.method) if valid else np.nan])
+    assert table.loc[table.asset == "never", "pair_coverage"].isna().all()
+    assert table.loc[table.asset == "intermittent", "pair_coverage"].eq(8 / 9).all()
+    # Without the universe the same scores would be judged on every bar.
+    plain = window_table(
+        x,
+        y,
+        config.model_copy(update={"time_series": options}),
+        2,
+        index[0],
+        index[-1] + pd.Timedelta(1, "D"),
+        endpoints,
+    )
+    assert plain.loc[plain.asset == "intermittent", "status"].eq("low_coverage").all()
+
+
 @pytest.mark.parametrize(
     "min_horizons,first,reason",
     [

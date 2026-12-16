@@ -154,6 +154,8 @@ class WindowData:
     stamps: np.ndarray
     label_ends: np.ndarray
     listing: Listing
+    members: np.ndarray | None = None
+    """Point-in-time universe: `True` where the asset is a member at a row. `None` for none."""
 
     @classmethod
     def of(
@@ -162,11 +164,13 @@ class WindowData:
         y: pd.DataFrame,
         endpoints: pd.DatetimeIndex,
         listing: Listing | None = None,
+        members: pd.DataFrame | None = None,
     ) -> WindowData:
         """Convert scores `x`, targets `y` and the label end of each row (`NaT` for none).
 
         `listing` gives the rows of each asset's first and last price; by default every asset is
-        listed throughout.
+        listed throughout. `members` says where each asset is in the universe, on the rows and
+        columns of `x`; by default every asset is a member throughout.
         """
         ends = pd.DatetimeIndex(endpoints).as_unit("ns")
         return cls(
@@ -176,13 +180,22 @@ class WindowData:
             stamps=cast(pd.DatetimeIndex, x.index).as_unit("ns").view("int64"),
             label_ends=np.where(ends.isna(), np.iinfo(np.int64).max, ends.view("int64")),
             listing=Listing.throughout(x.shape[1]) if listing is None else listing,
+            members=None if members is None else members.to_numpy(bool),
         )
 
 
-def _rows_between(rows: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
-    """Count, for each asset, the sorted `rows` that lie in `[low, high]`."""
-    counts = np.searchsorted(rows, high, side="right") - np.searchsorted(rows, low, side="left")
-    return np.maximum(counts, 0)
+def _rows_between(
+    rows: np.ndarray, low: np.ndarray, high: np.ndarray, members: np.ndarray | None = None
+) -> np.ndarray:
+    """Count, for each asset, the sorted `rows` that lie in `[low, high]`.
+
+    Given `members`, a row counts for an asset only where it is a member.
+    """
+    if members is None:
+        counts = np.searchsorted(rows, high, side="right") - np.searchsorted(rows, low, side="left")
+        return np.maximum(counts, 0)
+    inside = (rows[:, None] >= low) & (rows[:, None] <= high) & members[rows]
+    return inside.sum(axis=0)
 
 
 def window_arrays(
@@ -205,7 +218,9 @@ def window_arrays(
     its last (`data.listing`). It needs `min_horizons` horizons of listed bars, `min_pairs`
     pairs, and pairs at `min_coverage` of its expected bars: those whose label ends inside the
     window and lies within the listing. A gap while it is listed counts as missing; the bars
-    before it is listed or after it stops do not.
+    before it is listed or after it stops do not. With a point-in-time universe
+    (`data.members`), only the bars at which the asset is a member count, as listed bars and as
+    expected bars, and it needs `min_horizons` horizons of them.
 
     Eligibility is shared by the methods; what else makes an IC undefined is not. Spearman and
     Pearson need variation in scores and targets. The cosine accepts a constant score, which is
@@ -221,7 +236,9 @@ def window_arrays(
     finite = np.isfinite(scores) & np.isfinite(returns)
     counts = finite.sum(axis=0)
     first_price, last_price = data.listing.first, data.listing.last
-    listed = _rows_between(np.flatnonzero(in_window), first_price, last_price)
+    window_rows = np.flatnonzero(in_window)
+    listed = _rows_between(window_rows, first_price, last_price)
+    member = _rows_between(window_rows, first_price, last_price, data.members)
     # A label from row t spans the prices of rows t + delay through t + delay + horizon, so it
     # can exist only from `delay` rows before the first price until `delay + horizon` rows
     # before the last.
@@ -229,6 +246,7 @@ def window_arrays(
         np.flatnonzero(eligible),
         first_price - config.delay,
         last_price - config.delay - horizon,
+        data.members,
     )
     coverage = np.divide(counts, expected, out=np.full(len(counts), np.nan), where=expected > 0)
     needed = options.min_horizons * horizon
@@ -237,10 +255,18 @@ def window_arrays(
             np.full(len(counts), not complete),
             np.full(len(counts), int(in_window.sum()) < needed),
             listed < needed,
+            member < needed,
             counts < options.min_pairs,
             coverage < options.min_coverage,
         ],
-        ["partial_window", "short_window", "short_listing", "insufficient_pairs", "low_coverage"],
+        [
+            "partial_window",
+            "short_window",
+            "short_listing",
+            "short_membership",
+            "insufficient_pairs",
+            "low_coverage",
+        ],
     )
     ineligible = eligibility != "valid"
     if ineligible.all():
@@ -312,14 +338,16 @@ def window_table(
     *,
     complete: bool = True,
     listing: Listing | None = None,
+    members: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Compute one window of scores `x` and targets `y` as a table; see `window_arrays`.
 
     `endpoints` holds the timestamp at which each row of `x` has its label end (`NaT` where it
-    has none), and `listing` the rows of each asset's first and last price (by default, every
-    asset is listed throughout).
+    has none), `listing` the rows of each asset's first and last price (by default, every
+    asset is listed throughout), and `members` where each asset is in the universe (by
+    default, everywhere).
     """
-    data = WindowData.of(x, y, endpoints, listing)
+    data = WindowData.of(x, y, endpoints, listing, members)
     return _table([window_arrays(data, config, horizon, start, end, complete=complete)])
 
 
@@ -522,6 +550,7 @@ def evaluate_time_series(
     progress: ProgressFactory = silent,
     *,
     history: pd.DataFrame | None = None,
+    members: pd.DataFrame | None = None,
 ) -> TimeSeriesEvaluation:
     """Evaluate every asset over time for each horizon in `labels`.
 
@@ -536,6 +565,9 @@ def evaluate_time_series(
         history: Prices up to `end`, including rows before `start`, which say when each asset
             is listed: from its first price to its last. `None` treats every asset as listed
             throughout.
+        members: Point-in-time universe on `grid` and the columns of `factor`: `True` where the
+            asset is a member. Only member bars count towards an asset's expected bars. The
+            scores of non-members should already be missing. `None` counts every bar.
 
     Returns:
         The full-period, monthly, rolling and summary tables and the quantile response.
@@ -550,11 +582,16 @@ def evaluate_time_series(
     endpoints = pd.date_range(start, end, freq=step, inclusive="right")
     positions = {asset: i for i, asset in enumerate(x.columns)}
     listing = None if history is None else Listing.of(history.reindex(columns=x.columns), grid)
+    universe = (
+        None
+        if members is None
+        else members.reindex(index=grid, columns=x.columns, fill_value=False)
+    )
     assets_all, monthly_all, rolling_all, summaries, quantiles = [], [], [], [], []
     for horizon, target in labels.items():
         y = target.reindex(index=grid, columns=x.columns)
         ends = label_endpoints(grid, horizon + config.delay)
-        data = WindowData.of(x, y, ends, listing)
+        data = WindowData.of(x, y, ends, listing, universe)
         assets = _table([window_arrays(data, config, horizon, start, end)])
         months, rolling = [], []
         for month in month_starts:

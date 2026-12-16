@@ -6,6 +6,18 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `evaluate` and `Study.evaluate` take a point-in-time `universe`: a table of booleans saying
+  which assets are members at each bar, such as an index's constituents on the day or the most
+  traded assets by trailing volume. Only members count: a non-member's score is ignored, the
+  cross-section counts only members as available, and an asset's time-series IC uses the bars at
+  which it is a member, with the new status `short_membership` when there are too few. Before,
+  hiding non-members' scores left them counted as available, so coverage read low and eligibility
+  was judged against assets outside the universe. The evaluation records that a universe applied
+  (`Evaluation.universe`, saved as evaluation format 6, shown in the tearsheet), and a study
+  includes it in the data fingerprint.
+
 ### Changed
 
 - The time-series view judges each asset on the part of a window in which it is listed, from its

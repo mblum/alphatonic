@@ -22,18 +22,21 @@ def test_roundtrip_every_table_metadata_and_deterministic_gzip(result, tmp_path)
         loaded.config == result.config and loaded.start == result.start and loaded.end == result.end
     )
     assert loaded.bar == result.bar and loaded.forward_returns == {} and loaded.volatility is None
+    assert loaded.universe is result.universe is False
     result.save(tmp_path)
     assert first == {p.name: p.read_bytes() for p in tmp_path.glob("*.gz")}
     json.dumps(loaded.to_dict(), allow_nan=False)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_immutable_historical_evaluations_readable(version):
     result = Evaluation.load(DATA / f"v{version}")
     assert result.periods.n_pairs.tolist() == [3, 0]
     assert result.periods.status.tolist() == ["valid", "insufficient_assets"]
     assert result.periods.spearman.iloc[0] == 1
     assert result.time_series is None and result.persistence is None
+    # Format 6 records a point-in-time universe; earlier formats had none.
+    assert result.universe is (version == 6)
     if version == 1:
         assert result.config.target == result.config.time_series.target == "return"
 
