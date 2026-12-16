@@ -205,6 +205,7 @@ Each trial of a `Study` is a directory named by its identifier, such as
 | `record.json` | The trial's record, written last; a directory without one is an evaluation that did not finish. |
 | `tables/` | The files written by `save`, reloadable with `Study.evaluation`. |
 | `tearsheet.html` | The tearsheet, only if `Study.evaluate` was called with `report=True`. Otherwise `Study.render_tearsheet` and the server draw it from `tables/`. |
+| `recomputed_from.json` | Only in a trial written by `Study.recompute`, before `record.json`: `format_version` (1), `study` (the absolute path of the study recomputed) and `trial` (the identifier of the trial re-run there). `Study.recomputed_from` reads it. |
 
 `record.json` holds these fields. Fields it does not know are ignored when it is read, and a record
 without `family` is counted under its `signal`.

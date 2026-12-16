@@ -1,8 +1,11 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from alphatonic import Study, evaluate
+import alphatonic
+from alphatonic import Study, TrialInputs, evaluate
 from tests.support.assertions import same_frame
 
 
@@ -104,3 +107,109 @@ def test_known_time_series_positive_negative_and_zero_association(config):
     ].set_index("asset")
     np.testing.assert_allclose(pearson.ic, [1, -1, 0], atol=2e-12)
     assert pearson.n_pairs.tolist() == [6, 6, 6]
+
+
+def _variant(x, parameters):
+    # The test's own rule for building a variant's scores from its parameters.
+    return x.shift(parameters.get("lag", 0)) * parameters.get("sign", 1)
+
+
+def test_recomputed_study_counts_every_trial_with_fresh_numbers(
+    panel, config, tmp_path, monkeypatch
+):
+    x, p = panel
+    holdout = pd.Timestamp("2024-03-11", tz="UTC")
+    variants = [
+        {"signal": "a", "parameters": {"lag": 0}, "report": True},
+        {
+            "signal": "a",
+            "parameters": {"lag": 1},
+            "context": {"Returns": "close to close"},
+            "note": "lagged",
+            "versions": {"code": "abc123"},
+        },
+        {
+            "signal": "b",
+            "family": "reversal",
+            "summary": "bets on reversal",
+            "parameters": {"sign": -1},
+        },
+        {"signal": "a", "parameters": {"lag": 0}, "holdout": True},
+        {"signal": "b2", "family": "reversal", "parameters": {"sign": -1, "lag": 2}},
+    ]
+    counts = {"a": 3, "reversal": 2}
+    old = Study(tmp_path / "old", holdout_start=holdout, name="Research")
+    # The trials were saved by an earlier release, whose numbers the upgrade makes stale.
+    with monkeypatch.context() as earlier:
+        earlier.setattr("alphatonic.study._version", lambda: "0.0.1")
+        for variant in variants:
+            old.evaluate(_variant(x, variant["parameters"]), p, config, **variant)
+    for path in (tmp_path / "old").glob("*/record.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["metrics"] = {name: value / 2 for name, value in record["metrics"].items()}
+        path.write_text(json.dumps(record), encoding="utf-8")
+    sources = sorted(old.trials(), key=lambda trial: trial.created_at)
+    before = {f: f.read_bytes() for f in (tmp_path / "old").rglob("*") if f.is_file()}
+
+    def rebuild(trial, options):
+        return TrialInputs(factor=_variant(x, trial.parameters), prices=p)
+
+    recomputed = old.recompute(tmp_path / "new", rebuild)
+
+    assert before == {f: f.read_bytes() for f in (tmp_path / "old").rglob("*") if f.is_file()}
+    new = Study(tmp_path / "new", holdout_start=holdout)
+    assert sorted(t.id for t in new.trials()) == sorted(t.id for t in recomputed)
+    assert new.recomputed_from() == {t.id: s.id for t, s in zip(recomputed, sources, strict=True)}
+    board = new.board(horizon=1)
+    for trial, source, variant in zip(recomputed, sources, variants, strict=True):
+        assert source.parameters == variant["parameters"]
+        for field in [
+            "signal",
+            "family",
+            "summary",
+            "parameters",
+            "sample",
+            "holdout_start",
+            "start",
+            "end",
+            "horizons",
+            "delay",
+            "assets",
+            "bar_seconds",
+            "data_fingerprint",
+            "context",
+            "note",
+        ]:
+            assert getattr(trial, field) == getattr(source, field), field
+        assert trial.versions == {
+            **variant.get("versions", {}),
+            "alphatonic": alphatonic.__version__,
+        }
+        assert trial.created_at > sources[-1].created_at
+        provenance = json.loads((tmp_path / "new" / trial.id / "recomputed_from.json").read_text())
+        assert provenance == {
+            "format_version": 1,
+            "study": str((tmp_path / "old").resolve()),
+            "trial": source.id,
+        }
+        stored = tmp_path / "new" / trial.id / "tearsheet.html"
+        assert stored.is_file() == variant.get("report", False)
+        if stored.is_file():
+            assert "Research" in stored.read_text(encoding="utf-8")
+
+        # Expected statistics come from evaluating the variant directly on the window the study's
+        # holdout rule gives it, and from the counts of the variants above.
+        window = {"start": holdout} if variant.get("holdout") else {"end": holdout}
+        direct = evaluate(_variant(x, variant["parameters"]), p, config.model_copy(update=window))
+        cs_p = direct.summary.set_index(["horizon", "method"]).loc[(1, "spearman"), "hac_p_value"]
+        ts = direct.time_series.summary.set_index(["horizon", "method"])
+        ts_p = ts.loc[(1, "spearman"), "hac_p_value"]
+        assert np.isfinite(cs_p) and np.isfinite(ts_p)
+        trials = counts[variant.get("family", variant["signal"])]
+        row = board.loc[trial.id]
+        assert row.trials == trials
+        assert row.holdout_uses == (1 if row.family == "a" else 0)
+        assert row.cs_p == pytest.approx(cs_p, rel=1e-12)
+        assert row.adjusted_p == pytest.approx(min(1.0, cs_p * trials), rel=1e-12)
+        assert row.ts_p == pytest.approx(ts_p, rel=1e-12)
+        assert row.ts_adjusted_p == pytest.approx(min(1.0, ts_p * trials), rel=1e-12)

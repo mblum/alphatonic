@@ -218,3 +218,65 @@ trials.
 `record.json`: evaluations that did not finish. Records that exist but cannot be read are listed by
 `unreadable`. The files and fields are described in [results and
 metrics](../reference/results.md#files-written-by-a-study).
+
+## Re-run a study after upgrading alphatonic
+
+A new version of alphatonic can change a statistic, for example by fixing a bias. The trials of a
+study keep the numbers they were saved with, because a study never overwrites a trial. To get the
+new numbers, evaluate every trial again into a new study with `study.recompute`. It needs a
+function that rebuilds the data of one trial from its record; here the parameters say how the
+signal was smoothed:
+
+```python
+from alphatonic import TrialInputs
+
+
+def rebuild(trial, config):
+    if "span" in trial.parameters:
+        scores = factor.ewm(span=trial.parameters["span"]).mean()
+    else:
+        scores = factor.rolling(trial.parameters["window"]).mean()
+    return TrialInputs(factor=scores, prices=prices)
+
+
+upgraded = Study("smoothing-study-upgraded", holdout_start=study.holdout_start)
+trials = study.recompute(upgraded, rebuild)
+print(len(trials), upgraded.board()["trials"].tolist())
+```
+
+`recompute` evaluates the trials oldest first. Each new trial runs with the options the old one
+ran with, on the same window, and keeps its signal, family, summary, parameters, sample, context,
+note and the versions you recorded; it records the version of alphatonic that ran it. The new
+study therefore counts the same trials in each family, and its `p × trials` covers all of them.
+`config`, the function's second argument, holds those options with the trial's window as `start`
+and `end`; the prices must reach `end`. `study.config(trial.id)` returns the options a trial ran
+with, without loading its tables.
+
+`upgraded.recomputed_from()` maps each new trial to the trial it re-ran. Use it to compare the old
+numbers with the new ones, and to check that the data are the same: the records' `data_fingerprint`
+differ when the factor or the prices do, including rows outside the window.
+
+```python
+before, after = study.board(), upgraded.board()
+for new, old in upgraded.recomputed_from().items():
+    same_data = upgraded.trial(new).data_fingerprint == study.trial(old).data_fingerprint
+    print(old, round(before.loc[old, "cs_ic"], 4), round(after.loc[new, "cs_ic"], 4), same_data)
+```
+
+The new study must have the same `holdout_start`; give a directory instead of a `Study` and it is
+created with the old study's `holdout_start` and `name`. Before it evaluates anything, `recompute`
+refuses a new study that holds other trials, a record that cannot be read, a trial without saved
+options, and a trial that ran with another holdout boundary than the one the old study is opened
+with: each would change the count or the holdout. Keep the old study: it records the numbers you
+saw when you made your choices.
+
+A recomputed holdout trial is not another look at the holdout: it repeats a look the old study
+already counts, with the same choices, and `holdout_uses` stays as it was. If the new numbers lead
+you to change the signal and evaluate the holdout again, that evaluation is a new look and counts
+as one.
+
+If `rebuild` or an evaluation fails, `recompute` stops with a `RecomputeError` that names the
+trial. The trials recomputed before it are kept, so until the new study is complete it counts fewer
+trials than the old one and its adjusted p-values are too small. Fix the cause and call
+`recompute` again with the same target: it skips the trials already recomputed and evaluates the
+rest, so no trial is counted twice.

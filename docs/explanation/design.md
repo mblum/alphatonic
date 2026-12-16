@@ -21,7 +21,10 @@ the report distinguish missing results from genuine zeros.
 
 A study never overwrites or deletes a trial, and counts all of them. Facts the library cannot
 check, such as how a signal was computed, are recorded as the caller states them. This makes the
-history inspectable. The [research-validity explanation](research-validity.md) covers what that
+history inspectable. A release that changes a statistic leaves saved trials as they are too:
+[`Study.recompute`](../how-to/run-a-study.md#re-run-a-study-after-upgrading-alphatonic) evaluates
+them again into a new study that counts the same trials, and the old study remains the record of
+the numbers seen when the choices were made. The [research-validity explanation](research-validity.md) covers what that
 history can establish about selection and holdout use.
 
 ## Dependencies and offline delivery
