@@ -8,6 +8,7 @@ for every undefined statistic, and an offline HTML tearsheet.
 
 from importlib.metadata import PackageNotFoundError, version
 
+from alphatonic.checks import CausalityReport, assert_causal, check_causal
 from alphatonic.config import EvaluationConfig, PersistenceOptions, ReportOptions, TimeSeriesOptions
 from alphatonic.evaluation import Evaluation, evaluate
 from alphatonic.returns import bar_volatility, forward_returns
@@ -22,6 +23,7 @@ except PackageNotFoundError:  # pragma: no cover - running from an unbuilt sourc
     __version__ = "0+unknown"
 
 __all__ = [
+    "CausalityReport",
     "Evaluation",
     "EvaluationConfig",
     "HoldoutError",
@@ -34,7 +36,9 @@ __all__ = [
     "Trial",
     "UnknownTrialError",
     "__version__",
+    "assert_causal",
     "bar_volatility",
+    "check_causal",
     "evaluate",
     "forward_returns",
     "summarize_ic",

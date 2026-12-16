@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `check_causal` tells whether a factor reads future data: it computes the factor from all of the
+  data and again from the bars before a few cuts, and reports every earlier score that changed,
+  with the first one, both values and the largest difference. Given a `lookback`, it also checks
+  that each score needs no more bars than that, which an expanding mean fails. It accepts
+  prices, candles or a long table, and scores in any shape `evaluate` accepts. `assert_causal`
+  raises an `AssertionError` with the same report, for use in tests. They replace the snippet in
+  the input guide, which compared only the last row before each cut.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

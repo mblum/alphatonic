@@ -52,6 +52,7 @@ To run the tests, follow "Local test execution" in [TESTING.md].
 | Styles shared by both pages | `report/page.py`, `report/static/` |
 | The list of trials and its server | `report/board.py`, `server.py` |
 | The `alphatonic` command | `cli.py` |
+| Look-ahead and lookback checks of a factor | `checks.py` |
 | Demo data | `demo.py` |
 | Documentation examples | `docs/` |
 

@@ -37,7 +37,7 @@ tests/
   support/             # panels.py (synthetic data), oracles.py (scalar references),
                        # strategies.py, assertions.py
   data/                # hand-authored files in each readable format; see MANIFEST.md
-  unit/                # one function or rule (config, inputs, returns, stats, export,
+  unit/                # one function or rule (checks, config, inputs, returns, stats, export,
                        # progress, report figures and board values)
   component/           # one subsystem through its normal interface
   integration/         # subsystems together, or a real OS boundary (HTTP, subprocess, docs,
@@ -70,6 +70,7 @@ Import helpers from `tests.support`; tests must not import other test modules.
 | `cli.py`, `__main__.py` | `integration/test_cli.py` |
 | `__init__.py`, package metadata | `integration/test_imports.py`, `integration/test_distribution.py` |
 | `progress.py` | `unit/test_progress.py` |
+| `checks.py` | `unit/test_checks.py` |
 | `demo.py` | Exercised by the documentation tests |
 | Documentation examples | `integration/test_documentation.py` |
 
