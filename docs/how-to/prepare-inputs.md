@@ -102,31 +102,76 @@ delay twice.
 
 ### Check a factor for look-ahead
 
-Recompute your factor on truncated history and compare it with the full-history value at the same
-row. A difference shows that later data affects an earlier score:
+Pass the function that computes your factor, and the data it reads, to `check_causal`. It computes
+the factor from all of the data, then again from the bars before each of a few cuts, and reports
+every score before a cut that changed when the later bars were removed:
 
 ```python
-import numpy as np
+from alphatonic import check_causal
 
 
 def momentum(prices, window=20):
     return prices / prices.shift(window) - 1
 
 
-def assert_causal(compute, prices, cuts=(150, 250, 350)):
-    full = compute(prices)
-    for cut in cuts:
-        truncated = compute(prices.iloc[:cut])
-        np.testing.assert_allclose(
-            truncated.iloc[-1].to_numpy(), full.iloc[cut - 1].to_numpy(), equal_nan=True
-        )
-
-
-assert_causal(momentum, prices)
+report = check_causal(momentum, prices, lookback=21)
+print(report.causal, report.bounded)  # True True
 ```
 
-This can catch centred windows, `shift(-k)`, and statistics computed over the whole sample. It
-cannot catch information you loaded from elsewhere (for example restated fundamentals).
+`lookback` is the number of bars a score needs, counting the bar it scores: a 20-bar momentum reads
+21 prices. With it, the check also computes the factor from the last `lookback` bars before each
+cut alone, and the score at the bar before the cut must not change. That finds a factor that uses
+more history than you think, such as an expanding mean. Leave `lookback` out to check look-ahead
+only.
+
+A failed check names the first score that changed. A centred window reads two bars ahead:
+
+```python
+report = check_causal(lambda prices: prices.rolling(5, center=True).mean(), prices)
+print(report.causal, report.first_lookahead.row, report.cuts)  # False 98 (100, 200, 300)
+print(report)
+```
+
+In a test of your factor code, or before an evaluation, `assert_causal` raises an
+`AssertionError` with that summary when a check fails:
+
+```python
+from alphatonic import assert_causal
+
+assert_causal(momentum, prices, lookback=21)
+```
+
+The factor can read any table indexed by time, such as candles with a column level for the
+fields, or a long table indexed by `(timestamp, asset)`. Cuts count bars, the distinct timestamps,
+so a cut never splits a bar. The factor returns scores in a shape `evaluate` accepts:
+
+```python
+long = prices.stack().rename("close").to_frame()  # one row per (timestamp, asset)
+
+
+def long_momentum(table, window=20):
+    close = table["close"]
+    return close / close.groupby(level=1).shift(window) - 1  # a (timestamp, asset) Series
+
+
+assert_causal(long_momentum, long, lookback=21)
+```
+
+By default there are three cuts, spread evenly from `lookback` (or the first bar) to the last
+bar; pass `cuts`, as numbers of bars to keep, to choose others. Each cut costs one call to the
+factor, two with `lookback`. Every call gets its own copy of the rows, so a factor that modifies
+its input cannot change your data or the check.
+
+A score counts as unchanged when it moved by at most `atol + rtol * abs(score)`, where `score` is
+computed from all the data. An exponentially weighted factor gives every past bar some weight, so
+its lookback check passes only when the bars beyond `lookback` carry a negligible share: up to
+about `10.4 * (span + 1)` bars at the default tolerance. Pass a larger `rtol` to accept more.
+
+The check finds scores that depend on later rows of the data you pass. It cannot find future
+information that was already in that data, such as restated fundamentals or a universe of today's
+survivors. [What the check can and cannot
+see](../explanation/research-validity.md#what-the-causality-check-can-and-cannot-see) explains
+both.
 
 ## Calendars
 
@@ -161,7 +206,8 @@ price; account for that outcome separately when assessing the strategy.
 ## Checklist
 
 - Prices are positive, sorted, unique in time, one column per asset.
-- The factor uses information available at the price of its row, or `delay` says otherwise.
+- The factor uses information available at the price of its row, or `delay` says otherwise,
+  and `check_causal` finds no score that changes when later bars are removed.
 - Gaps are `NaN`, not forward-filled values and not missing rows (on 24/7 markets).
 - The universe includes assets that disappeared.
 - Prices start early enough to warm up the volatility estimate of vol-scaled targets (20 bars

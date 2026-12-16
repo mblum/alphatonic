@@ -84,6 +84,64 @@ inside each window nor implements cross-validation, purging or embargo schedules
 [input guide](../how-to/prepare-inputs.md) covers data preparation; the
 [study guide](../how-to/run-a-study.md) covers the enforced boundary.
 
+### What the causality check can and cannot see
+
+`check_causal` ([how to use it](../how-to/prepare-inputs.md#check-a-factor-for-look-ahead))
+treats a factor as a function of the history it is given. If the score at each bar depends only
+on that bar and earlier ones, removing the bars from a cut $c$ on cannot change any score before
+$c$. The check computes the factor from all the bars and from the first $c$, and compares every
+score before $c$, not only the last, so it finds reading ahead over any distance across the cut
+at no extra cost. A score that reads $k$ bars ahead changes at the $k$ bars before each cut. A
+statistic of the whole sample, such as a full-sample mean, a z-score or a fitted scaling,
+changes every score from the first bar on. Backward filling and interpolation read later values
+too, and so does a factor that picks its assets by whether they still have a price on the last
+row.
+
+The comparison covers only its cuts. A factor that reads ahead at a few bars only, such as one that
+uses each earnings figure a few bars before its announcement, fails only when a cut falls between
+such a bar and the announcement, so add cuts where such a dependence could sit. A factor that
+draws random numbers must seed them, or its scores differ from call to call and the check fails
+for that reason.
+
+The check removes rows of the data it is given; it cannot remove what those rows already hold.
+These pass it: fundamentals stored with restated values at their original dates; a universe chosen
+from today's constituents (survivorship); prices back-adjusted for corporate actions that had not
+yet happened (harmless for returns, not for a filter on the price level); and a model or
+parameters fitted on the whole history and then applied inside the factor. So does information
+the factor loads from elsewhere, such as a file or a database queried by date, because cutting
+the data does not cut that source. Point-in-time data, which hold each value as it was known at
+the time, remove the first three. Fitting the model inside the factor, from the rows it is given,
+brings the fourth within reach of the check: a fit on all of those rows then fails it, while a
+model refitted at each bar from the rows up to that bar passes.
+
+#### Lookback
+
+Given a lookback $L$, the check also computes the factor from the $L$ bars before each cut alone
+and compares the score at the last of them, the only one that has all $L$ bars. A rolling window
+of $L$ bars passes, and so does a 20-bar momentum with $L = 21$, because it reads the price 20
+bars back as well as the current one. An expanding mean fails: it averages every bar since the
+start.
+
+An exponentially weighted mean has no finite lookback. With smoothing $\alpha$ (pandas' `span`
+$s$ gives $\alpha = 2/(s+1)$), a value $k$ bars back has weight $(1-\alpha)^k$. Let $m$ be the
+mean over the whole history, $m_L$ the mean over the last $L$ bars, $W$ the total weight, and
+$W_{\geq L}$ and $\bar x_{\geq L}$ the weight and weighted mean of the bars at least $L$ back.
+Then
+
+$$
+m-m_L=\frac{W_{\geq L}}{W}\left(\bar x_{\geq L}-m_L\right),
+\qquad
+\frac{W_{\geq L}}{W}\leq(1-\alpha)^L,
+$$
+
+so the difference is at most $(1-\alpha)^L$ times the range of the values. It is not rounding
+error: the score does depend on older bars, and the lookback check passes once that dependence is
+below the tolerance. With the default `rtol` of $10^{-9}$, and values whose range is comparable
+to the score, that takes $(1-\alpha)^L\lesssim 10^{-9}$, or $L\gtrsim\ln(10^9)/(-\ln(1-\alpha))$,
+which is at most $20.7/\alpha\approx 10.4\,(s+1)$: 104 bars for a span of 10 and 622 for a span
+of 60. With pandas' `adjust=False` the bound is $(1-\alpha)^{L-1}$ times the range. A larger
+`rtol` states how much influence of older bars you accept.
+
 ## Why repeated holdout use matters
 
 A holdout evaluates a choice made without its outcomes. Once a holdout result changes the signal,

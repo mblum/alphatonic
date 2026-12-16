@@ -20,6 +20,16 @@ progress utilities live in the submodules shown below.
 
 ::: alphatonic.PersistenceEvaluation
 
+## Check a factor
+
+::: alphatonic.check_causal
+
+::: alphatonic.assert_causal
+
+::: alphatonic.CausalityReport
+
+::: alphatonic.checks.Mismatch
+
 ## Study
 
 ::: alphatonic.Study
