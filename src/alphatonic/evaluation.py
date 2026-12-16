@@ -9,6 +9,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
+from alphatonic.break_even import evaluate_break_even
 from alphatonic.config import EvaluationConfig, ReportOptions
 from alphatonic.cross_section import cross_sectional_ic
 from alphatonic.export import FORMAT_VERSION, columns, jsonable
@@ -55,12 +56,20 @@ class Evaluation:
     """The labels by horizon, as returns. Empty after [`load`][alphatonic.Evaluation.load]."""
 
     volatility: pd.DataFrame | None = field(default=None, repr=False)
-    """The ex-ante volatility of a one-bar return on the evaluation grid, when a target is
-    `vol_scaled`: that target is `forward_returns[h] / (volatility * sqrt(h))`. `None` otherwise
-    and after [`load`][alphatonic.Evaluation.load]."""
+    """The ex-ante volatility of a one-bar return on the evaluation grid. A `vol_scaled` target is
+    `forward_returns[h] / (volatility * sqrt(h))`, and the time-series positions of `break_even`
+    are scores divided by it. `None` after [`load`][alphatonic.Evaluation.load]."""
 
     persistence: PersistenceEvaluation | None = None
     """Signal persistence tables; absent in evaluations saved before format 3."""
+
+    break_even: pd.DataFrame | None = None
+    """The break-even cost per horizon of two stated sizing conventions: the gross return of a
+    book built from the scores divided by the notional it trades, in basis points. It is a
+    diagnostic under those conventions, not a profit and loss. One row per `scope` and `horizon`:
+    `cs` for a rank-weighted, dollar-neutral book, `ts` for volatility-targeted positions in all
+    assets together, and `asset` for each asset's own (with the `asset` column). The results
+    reference describes the columns. `None` for evaluations saved before format 6."""
 
     def __repr__(self) -> str:
         """Describe the evaluation without printing its tables."""
@@ -97,9 +106,10 @@ class Evaluation:
     def metrics(self) -> dict[str, float]:
         """Flatten the summaries into finite scalars, named `<cs|ts>.h<horizon>.<method>.<stat>`.
 
-        Persistence summaries use `persistence.<scope>.lag<lag>[.q<quantile>].<metric>.<stat>`.
-        Undefined statistics are omitted. The flat form suits parameter sweeps and experiment
-        trackers. Both analyses contribute their available statistics.
+        Persistence summaries use `persistence.<scope>.lag<lag>[.q<quantile>].<metric>.<stat>`,
+        and the break-even cost `break_even.<cs|ts>.h<horizon>.<stat>`, without the rows of single
+        assets. Undefined statistics are omitted. The flat form suits parameter sweeps and
+        experiment trackers. Both analyses contribute their available statistics.
         """
         values: dict[str, float] = {}
         for row in self.summary.to_dict(orient="records"):
@@ -127,6 +137,17 @@ class Evaluation:
                     value = row[stat]
                     if np.isfinite(value):
                         values[f"{prefix}.{row['metric']}.{stat}"] = float(value)
+        if self.break_even is not None:
+            books = self.break_even.loc[self.break_even.scope != "asset"]
+            for row in books.to_dict("records"):
+                prefix = f"break_even.{row['scope']}.h{row['horizon']}"
+                for name, value in row.items():
+                    if (
+                        name not in {"scope", "horizon", "asset", "status"}
+                        and isinstance(value, int | float | np.integer | np.floating)
+                        and np.isfinite(value)
+                    ):
+                        values[f"{prefix}.{name}"] = float(value)
         return values
 
     def to_dict(self) -> dict[str, Any]:
@@ -141,9 +162,9 @@ class Evaluation:
 
         Returns:
             A dictionary with `format` (`"alphatonic.evaluation"`), `format_version`,
-            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, and the
+            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, the
             tables under `cross_section`, `time_series` and `persistence` (the last two `None`
-            when the evaluation lacks them).
+            when the evaluation lacks them), and the `break_even` table (`None` when it lacks it).
         """
         from alphatonic import __version__
 
@@ -164,6 +185,7 @@ class Evaluation:
             ),
             "time_series": tables(None if self.time_series is None else self.time_series.tables()),
             "persistence": tables(None if self.persistence is None else self.persistence.tables()),
+            "break_even": None if self.break_even is None else columns(self.break_even),
         }
 
     def save(self, directory: str | Path) -> Path:
@@ -264,6 +286,9 @@ def evaluate(
     time-series IC with the return divided by the asset's ex-ante volatility over the horizon;
     `target` and `time_series.target` choose. Timestamps are read as UTC when they are naive.
 
+    The result also holds signal persistence diagnostics and the break-even cost of two stated
+    sizing conventions, a diagnostic of how much trading the edge can pay for.
+
     Options come either as an [`EvaluationConfig`][alphatonic.EvaluationConfig] or as keyword
     arguments with the names of its fields, not both.
 
@@ -302,6 +327,8 @@ def evaluate(
         horizon: forward_returns(panel.prices, horizon, config.delay) for horizon in config.horizons
     }
     volatility, targets = _targets(labels, panel, config)
+    if volatility is None:  # The time-series positions of the break-even cost need it.
+        volatility = _volatility(panel, config)
     periods, summary, quantiles = cross_sectional_ic(
         panel.factor, targets["cross_sectional"], panel.prices, config, progress
     )
@@ -326,6 +353,14 @@ def evaluate(
         forward_returns=labels,
         volatility=volatility,
         persistence=evaluate_persistence(panel.factor, panel.prices, config),
+        break_even=evaluate_break_even(panel.factor, panel.prices, labels, volatility, config),
+    )
+
+
+def _volatility(panel: Panel, config: EvaluationConfig) -> pd.DataFrame:
+    """Estimate the ex-ante volatility of a one-bar return on the evaluation grid."""
+    return bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
+        panel.prices.index
     )
 
 
@@ -339,9 +374,7 @@ def _targets(
     }
     if "vol_scaled" not in kinds.values():
         return None, dict.fromkeys(kinds, labels)
-    volatility = bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
-        panel.prices.index
-    )
+    volatility = _volatility(panel, config)
     scaled = {h: scale_by_volatility(label, volatility, h) for h, label in labels.items()}
     return volatility, {
         analysis: scaled if kind == "vol_scaled" else labels for analysis, kind in kinds.items()

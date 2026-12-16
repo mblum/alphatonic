@@ -22,7 +22,12 @@ not a universal KPI standard.
 
 Temporal stability remains a detailed diagnostic; it could join the overview once its aggregation
 across assets and time is clearly defined. Portfolio performance measures fall outside the
-[scope of the evaluator](../index.md#what-alphatonic-does).
+[scope of the evaluator](../index.md#what-alphatonic-does). The [break-even
+cost](break-even-cost.md), the closest the report comes to one, has its own section after
+persistence rather than a place in the overview: it depends on a sizing convention that the IC
+does not, so the section states the conventions beside the numbers. It shows the gross return and
+the notional traded per unit of the book's gross exposure, so that neither depends on the scale of
+the scores.
 
 The report omits p-values. A study board shows them: the cross-sectional, time-series and cosine
 groups each give a p-value beside its adjustment for the recorded trial count. The underlying

@@ -185,3 +185,34 @@ def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
     assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
     assert 'title="Newey–West 95% interval of the rank IC"' in page
     assert "Signal" in render_board(study, sort="cs_ci")
+
+
+def test_break_even_section_states_conventions_beside_stored_values(result):
+    def section(page):
+        start = page.index('<section id="break-even"')
+        return page[start : page.index("</section>", start)]
+
+    text = section(result.render_tearsheet())
+    assert "not a profit and loss" in text and "market impact, financing or funding" in text
+    assert "rank weights, dollar-neutral" in text and "score ÷ ex-ante volatility" in text
+    # The expected text comes from the stored table, not from the report's own formatting.
+    table = result.break_even
+    for scope in ("cs", "ts"):
+        stored = table.loc[(table.scope == scope) & (table.horizon == 1)].iloc[0]
+        assert f"{stored.break_even_bps:,.1f} bps" in text
+        gross = 1e4 * stored.mean_gross_return / stored.mean_exposure
+        assert f"{gross:,.2f} bps" in text and f"z = {stored.hac_z:.2f}" in text
+        assert f"{stored.mean_turnover / stored.mean_exposure:.1%}" in text
+        assert f"{stored.n_held:,} of {stored.n_bars:,}" in text
+    assets = result.break_even.query("scope == 'asset'")
+    assert all(f"<td>{asset}</td>" in text for asset in assets.asset.unique())
+
+    # An undefined cost is a dash with its reason, never zero.
+    table = result.break_even.copy()
+    first = table.index[(table.scope == "ts") & (table.horizon == 1)][0]
+    table.loc[first, ["break_even_bps", "status"]] = [float("nan"), "zero_turnover"]
+    result.break_even = table
+    assert '—</span><span class="detail">zero turnover' in section(result.render_tearsheet())
+
+    result.break_even = None
+    assert "This saved evaluation has no break-even table." in result.render_tearsheet()

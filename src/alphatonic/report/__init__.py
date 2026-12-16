@@ -57,6 +57,21 @@ PERSISTENCE_METRICS = {
     "zero_transition_fraction": "Zero-transition fraction",
 }
 
+BREAK_EVEN_SCOPES = {
+    "cs": "Cross-section · rank weights, dollar-neutral, gross 1 per cohort",
+    "ts": "Time series · score ÷ ex-ante volatility, all assets together",
+}
+BREAK_EVEN_ASSET_COLUMNS = {
+    "asset": "Asset",
+    "break_even_bps": "Break-even (bps traded)",
+    "gross_bps": "Gross return per bar (bps)",
+    "hac_z": "z of gross return",
+    "traded_fraction": "Traded per bar",
+    "n_bars": "Bars",
+    "n_held": "Bars held",
+    "status": "Status",
+}
+
 Row = Mapping[Hashable, Any]
 
 
@@ -106,8 +121,8 @@ def _table(
 ) -> str:
     """Format a stored table as HTML, with numbers right-aligned and a dash where one is missing.
 
-    Fractions and coverage are percentages to one decimal, counts are whole numbers, and other
-    statistics have three decimals.
+    Fractions and coverage are percentages to one decimal, counts are whole numbers, basis points
+    (columns named `*_bps`) have two decimals, and other statistics have three.
 
     Every value is escaped, so caller-supplied strings such as asset names never become HTML.
     """
@@ -126,6 +141,8 @@ def _table(
         # Every row of a column gets the same decimals, so that right-aligned digits line up.
         if column == "pair_coverage" or column.endswith("_fraction"):
             return _percent(value)
+        if column.endswith("_bps"):
+            return f"{value:,.2f}"
         if (
             column.startswith("n_")
             or column in COUNT_COLUMNS
@@ -510,6 +527,7 @@ def render_tearsheet(
             horizons=horizons,
             cosine=cosine,
             persistence=_persistence(evaluation),
+            break_even=_break_even(evaluation),
             ts_options=config.time_series,
             diagnostics={
                 name: html(fig, name) for name, fig in coverage_figures(periods, bar).items()
@@ -525,6 +543,85 @@ def render_tearsheet(
             generated_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
     )
+
+
+def _per_exposure(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add the gross return (bps) and the notional traded per bar per unit of gross exposure."""
+    exposure = frame.mean_exposure.where(frame.mean_exposure > 0)
+    return frame.assign(
+        gross_bps=1e4 * frame.mean_gross_return / exposure,
+        traded_fraction=frame.mean_turnover / exposure,
+    )
+
+
+def _break_even(evaluation: Evaluation) -> dict[str, Any] | None:
+    """Arrange the stored break-even rows as measures by horizon, and format the asset tables.
+
+    The gross return and the notional traded are shown per unit of the book's mean gross
+    exposure, which makes them free of the scale of the positions; their ratio is the break-even
+    cost.
+    """
+    table = evaluation.break_even
+    if table is None:
+        return None
+    table = _per_exposure(table)
+    horizons = sorted(evaluation.config.horizons)
+
+    def cells(rows: pd.DataFrame, form: Any) -> list[dict[str, Any]]:
+        by_horizon = rows.set_index("horizon")
+        return [
+            form(by_horizon.loc[h]) if h in by_horizon.index else {"value": "—"} for h in horizons
+        ]
+
+    def cost(row: Row) -> dict[str, Any]:
+        status = str(row["status"])
+        value = row["break_even_bps"]
+        return {
+            "value": f"{value:,.1f} bps" if _finite(value) else "—",
+            "detail": None if status == "valid" else status.replace("_", " "),
+            "emphasis": True,
+        }
+
+    def gross(row: Row) -> dict[str, Any]:
+        z = row["hac_z"]
+        return {
+            "value": f"{row['gross_bps']:,.2f} bps" if _finite(row["gross_bps"]) else "—",
+            "detail": f"z = {z:.2f}" if _finite(z) else None,
+        }
+
+    groups = []
+    for scope, label in BREAK_EVEN_SCOPES.items():
+        rows = table.loc[table.scope == scope]
+        groups.append(
+            {
+                "label": label,
+                "rows": [
+                    {"label": "Break-even cost", "cells": cells(rows, cost)},
+                    {"label": "Gross return per bar", "cells": cells(rows, gross)},
+                    {
+                        "label": "Traded per bar",
+                        "cells": cells(rows, lambda r: {"value": _percent(r["traded_fraction"])}),
+                    },
+                    {
+                        "label": "Bars held",
+                        "cells": cells(rows, lambda r: {"value": _count(r["n_held"], r["n_bars"])}),
+                    },
+                ],
+            }
+        )
+    assets = [
+        {
+            "label": horizon_label(cast(int, horizon), evaluation.bar),
+            "table": _table(rows, BREAK_EVEN_ASSET_COLUMNS, "break-even cost by asset"),
+        }
+        for horizon, rows in table.loc[table.scope == "asset"].groupby("horizon", sort=True)
+    ]
+    return {
+        "label": "Break-even cost",
+        "horizons": [horizon_label(h, evaluation.bar) for h in horizons],
+        "groups": groups,
+        "assets": assets,
+    }
 
 
 def _persistence(evaluation: Evaluation) -> dict[str, Any] | None:

@@ -12,7 +12,8 @@ With alphatonic you can:
 - Estimate uncertainty with Newey–West and equal-weighted cosine standard errors and a block
   bootstrap.
 - Assess how costly a signal would be to trade, using rank-persistence and bucket-turnover
-  statistics.
+  statistics, and the break-even cost of a simple book built from the scores under stated
+  conventions.
 - Render an offline HTML tearsheet, and browse your trials with `alphatonic serve`.
 
 Start with the

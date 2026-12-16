@@ -85,6 +85,14 @@ timestamp and bucket tables show up to 200 rows each; use the result tables for 
 measures describe score changes, not trades or costs. See [measure signal
 persistence](configure-evaluation.md#signal-persistence).
 
+## 7. Read the break-even cost
+
+**Break-even cost by horizon** shows, for a rank-weighted book across assets and a
+volatility-targeted book in each asset, the cost per unit traded at which the gross return is used
+up. Compare it with half your spread plus fees, and read the gross return's z beside it; a
+negative value means the book loses before costs. The section states its sizing conventions
+beside the numbers. See [read the break-even cost](read-break-even-cost.md).
+
 ## Navigate and share
 
 Use the section links at the top and arrow keys within horizon tabs. Wide tables and charts scroll

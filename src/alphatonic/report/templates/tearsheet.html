@@ -12,6 +12,7 @@
   'method-cosine': 'explanation/methodology/#time-series-evaluation',
   'method-coverage': 'how-to/read-a-tearsheet/#3-check-coverage-before-comparing-results',
   'method-persistence': 'explanation/methodology/#signal-persistence',
+  'method-break-even': 'explanation/break-even-cost/',
 } %}
 {% macro method(anchor, label='Documentation') -%}
 {%- if anchor in method_pages %}<a class="method-link" href="{{ docs }}{{ method_pages[anchor] }}">{{ label }}</a>{% endif -%}
@@ -52,6 +53,7 @@
     <li><a href="#cross-section">Cross-section</a></li>
     <li><a href="#time-series">Time series</a></li>
     <li><a href="#signal-persistence">Persistence</a></li>
+    <li><a href="#break-even">Break-even</a></li>
     <li><a href="?download" role="button" class="outline secondary" id="download" hidden>Download</a></li>
   </ul>
 {% endblock %}
@@ -245,6 +247,28 @@
     {% endcall %}
     {% endfor %}
     {% else %}<p class="unavailable">This saved evaluation has no signal persistence tables.</p>{% endif %}
+  </section>
+
+  <section id="break-even" aria-labelledby="break-even-title">
+    <h2 id="break-even-title">Break-even cost</h2>
+    <p class="lead">The cost per unit of notional traded at which a simple book built from the scores would earn nothing: its gross return divided by the notional it trades.
+      A diagnostic under the conventions stated below, not a profit and loss. It does not model costs, market impact, financing or funding.</p>
+    {% if break_even %}
+    <article id="break-even-summary">
+      <header><h3>Break-even cost by horizon</h3>{{ method('method-break-even') }}<p>At each bar a cohort of positions is formed from the scores. The book holds the cohorts of the last h bars, 1/h each, and rebalances to them every bar{% if config.delay %}, trading {{ config.delay }} bar{{ '' if config.delay == 1 else 's' }} after the scores{% endif %}.
+        Compare the break-even cost with your cost per unit traded on one side of a trade, such as half the spread plus fees. A negative cost means the book loses before costs.
+        Gross return and traded notional are per unit of the book's mean gross exposure; z tests the mean gross return with a Newey–West standard error.</p></header>
+      {{ metrics_table(break_even) }}
+    </article>
+    {% if break_even.assets %}
+    {% call disclosure('break-even-assets', 'Break-even cost by asset (time-series convention)') %}
+      {% for horizon in break_even.assets %}
+      <h4>{{ horizon.label }}</h4>
+      {{ region(horizon.table, 'Break-even cost by asset · ' ~ horizon.label) }}
+      {% endfor %}
+    {% endcall %}
+    {% endif %}
+    {% else %}<p class="unavailable">This saved evaluation has no break-even table.</p>{% endif %}
   </section>
 </main>
 

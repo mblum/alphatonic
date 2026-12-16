@@ -2,7 +2,8 @@
 
 Signal persistence measures how scores change before any portfolio is constructed. It is independent
 of forward-return horizons, delay, targets, volatility warmup and return availability. These
-diagnostics do not compute positions, traded notional, costs or P&L.
+diagnostics do not compute positions, traded notional, costs or P&L; the [break-even
+cost](break-even-cost.md) computes positions and traded notional under stated conventions.
 
 ## Available diagnostics
 
@@ -92,7 +93,9 @@ are quantities that score changes alone cannot supply; costs cannot be subtracte
 The normalised-change statistic above is alphatonic's descriptive convention. Its symmetric
 endpoint scale and lack of annualisation should be retained when comparing results. The cited
 trading papers motivate examining exposure changes; they do not validate this statistic as a
-cost estimator.
+cost estimator. The [break-even cost](break-even-cost.md#relation-to-signal-persistence) measures
+the notional traded by volatility-targeted positions, which move with both the score and the
+volatility estimate.
 
 ## References
 
