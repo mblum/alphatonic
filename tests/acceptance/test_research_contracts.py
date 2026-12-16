@@ -150,3 +150,72 @@ def test_time_series_judges_assets_on_their_listed_life(config):
     summary = result.time_series.summary.set_index("method").loc["pearson"]
     assert summary.n_assets == 3 and summary.total_assets == 5
     assert summary.mean_pair_coverage == pytest.approx((1 + 1 + 1 + 28 / 48) / 4)
+
+
+def test_point_in_time_universe_counts_only_members(config, tmp_path):
+    from tests.support.oracles import correlation, returns
+
+    # Eight assets; at each bar the universe holds the five with the largest trailing "volume",
+    # which drifts, so assets join and leave. Prices and scores exist throughout.
+    index = pd.date_range("2024-01-01", periods=80, tz="UTC")
+    names = [f"a{j}" for j in range(8)]
+    rng = np.random.default_rng(29)
+    prices = pd.DataFrame(
+        100 * np.cumprod(1 + 0.01 * rng.normal(size=(80, 8)), axis=0), index=index, columns=names
+    )
+    x = pd.DataFrame(rng.normal(size=(80, 8)), index=index, columns=names)
+    volume = np.cumsum(rng.normal(size=(80, 8)), axis=0)
+    ranks = (-volume).argsort(axis=1).argsort(axis=1)
+    universe = pd.DataFrame(ranks < 5, index=index, columns=names)
+    share = universe.mean()
+    assert universe.sum(axis=1).eq(5).all() and share.between(0, 1, inclusive="neither").any()
+    assert share.min() == 0  # one asset never makes the universe
+    result = evaluate(x, prices, config.model_copy(update={"horizons": (1,)}), universe=universe)
+    assert result.universe
+
+    labels = returns(prices.to_numpy(), 1)
+    member = universe.to_numpy()
+    periods = result.periods.set_index("timestamp")
+    assert periods.n_available.eq(5).all()
+    for t in (0, 17, 41, 78):
+        chosen = member[t]
+        row = periods.loc[index[t]]
+        assert row.n_pairs == 5
+        for method in ("spearman", "pearson"):
+            assert row[method] == pytest.approx(
+                correlation(x.to_numpy()[t, chosen], labels[t, chosen], method), rel=1e-12
+            )
+    assert np.isnan(periods.loc[index[79], "spearman"])  # the last bar has no label
+
+    # An asset's time-series IC uses its member bars, and those are its expected bars.
+    assets = result.time_series.assets
+    assets = assets.loc[assets.method == "pearson"].set_index("asset")
+    for j, name in enumerate(names):
+        rows = member[:79, j]
+        assert assets.loc[name, "n_expected"] == assets.loc[name, "n_pairs"] == rows.sum()
+        if not rows.any():
+            assert assets.loc[name, "status"] == "short_membership"
+            assert np.isnan(assets.loc[name, "pair_coverage"])
+            continue
+        assert assets.loc[name, "ic"] == pytest.approx(
+            correlation(x.to_numpy()[:79, j][rows], labels[:79, j][rows], "pearson"), rel=1e-12
+        )
+
+    # A universe that holds every asset throughout changes nothing but the flag.
+    everyone = evaluate(x, prices, config, universe=pd.DataFrame(True, index=index, columns=names))
+    plain = evaluate(x, prices, config)
+    for name in ("periods", "summary", "quantiles"):
+        same_frame(getattr(everyone, name), getattr(plain, name))
+    for name, table in plain.time_series.tables().items():
+        same_frame(everyone.time_series.tables()[name], table)
+    for name, table in plain.persistence.tables().items():
+        same_frame(everyone.persistence.tables()[name], table)
+    assert everyone.universe and not plain.universe
+
+    # A study records the universe in the evaluation and in the data fingerprint.
+    study = Study(tmp_path)
+    with_universe = study.evaluate(x, prices, config, universe=universe, signal="noise")
+    without = study.evaluate(x, prices, config, signal="noise")
+    assert with_universe.data_fingerprint != without.data_fingerprint
+    assert study.evaluation(with_universe.id).universe
+    assert not study.evaluation(without.id).universe

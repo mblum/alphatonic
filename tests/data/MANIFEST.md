@@ -2,7 +2,8 @@
 
 `evaluations/v1` through `v5` are hand-authored minimal evaluation directories
 created on 1 November 2026 from the documented format contracts, without invoking
-alphatonic. They are compatibility examples, not historical writer captures.
+alphatonic. `v6` is `v5` with `format_version` 6 and `"universe": true`, edited by
+hand on 16 December 2026. They are compatibility examples, not historical writer captures.
 The first row represents three perfectly associated pairs; the second has no
 mature label. Formats 1–3 use CSV, 4–5 gzip with fixed mtime. Optional analyses
 are absent. Format 1 must restore raw return targets; retired mode is ignored.

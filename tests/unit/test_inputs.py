@@ -109,3 +109,61 @@ def test_windows_history_regular_irregular_and_timezone(panel, config):
     assert utc_index(index, "test").equals(index.tz_convert("UTC").rename("timestamp"))
     naive = pd.date_range("2024-01-01", periods=3).as_unit("us")
     assert utc_index(naive, "test").dtype == pd.DatetimeTZDtype("ns", "UTC")
+
+
+def test_universe_removes_non_member_scores_and_marks_members(panel, config):
+    x, p = panel
+    universe = pd.DataFrame(True, index=p.index, columns=p.columns)
+    universe.iloc[:10, 0] = False  # asset0 joins at the eleventh bar
+    universe.iloc[50:, 1] = False  # asset1 leaves at the fifty-first
+    universe = universe.drop(columns="asset4")  # asset4 is never a member
+    original = universe.copy(deep=True)
+    result = prepare(x, p, config, universe)
+    assert result.members is not None
+    assert result.members.index.equals(result.factor.index)
+    assert list(result.members) == list(p)
+    assert result.members.asset0.sum() == 90 and result.members.asset1.sum() == 50
+    assert not result.members.asset4.any() and result.members.asset2.all()
+    assert result.factor.asset0.iloc[:10].isna().all()
+    assert result.factor.asset0.iloc[10:].equals(x.asset0.iloc[10:])
+    assert result.factor.asset1.iloc[50:].isna().all() and result.factor.asset4.isna().all()
+    # Prices, which carry the labels, are untouched.
+    np.testing.assert_array_equal(result.prices.to_numpy(), p.to_numpy())
+    assert_frame_equal(universe, original)
+    assert prepare(x, p, config).members is None
+
+
+def test_universe_accepts_zero_one_values_and_extra_rows(panel, config):
+    x, p = panel
+    longer = pd.DataFrame(
+        1, index=pd.date_range("2023-12-01", "2024-06-01", tz="UTC"), columns=p.columns
+    )
+    longer.loc["2024-01-05", "asset3"] = 0
+    result = prepare(x, p, config, longer)
+    assert result.members is not None
+    assert all(pd.api.types.is_bool_dtype(dtype) for dtype in result.members.dtypes)
+    assert int((~result.members).sum().sum()) == 1
+    assert pd.isna(result.factor.loc["2024-01-05", "asset3"])
+
+
+def test_universe_errors_say_what_is_wrong(panel, config):
+    x, p = panel
+    full = pd.DataFrame(True, index=p.index, columns=p.columns)
+    with pytest.raises(TypeError, match="DataFrame of booleans"):
+        prepare(x, p, config, full.stack())
+    missing = full.astype(object)
+    missing.iloc[3, 2] = None
+    with pytest.raises(ValueError, match="True or False everywhere"):
+        prepare(x, p, config, missing)
+    with pytest.raises(ValueError, match="must hold booleans"):
+        prepare(x, p, config, full.astype(float) * 0.5)
+    with pytest.raises(
+        ValueError, match="no row for 1 bars of the window, the first at 2024-01-03"
+    ):
+        prepare(x, p, config, full.drop(index=p.index[2]))
+    with pytest.raises(ValueError, match="duplicate timestamps"):
+        prepare(x, p, config, pd.concat([full, full.iloc[:1]]))
+    with pytest.raises(ValueError, match="no universe column is an asset with prices"):
+        prepare(x, p, config, full.set_axis([f"other{j}" for j in range(5)], axis=1))
+    with pytest.warns(UserWarning, match="1 universe assets have no prices and are ignored: extra"):
+        prepare(x, p, config, full.assign(extra=True))

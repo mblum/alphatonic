@@ -15,11 +15,12 @@ from alphatonic.signal_persistence import TABLES as PERSISTENCE_TABLES
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.time_series import TABLES, TimeSeriesEvaluation
 
-FORMAT_VERSION = 5
-"""Format 5 adds the t-tests to the time-series `assets` and `summary` tables, and format 4
-gzips the tables. Formats 1 to 4 remain readable: their time-series tables load without the
+FORMAT_VERSION = 6
+"""Format 6 records whether a point-in-time universe applied, format 5 adds the t-tests to the
+time-series `assets` and `summary` tables, and format 4 gzips the tables. Formats 1 to 5 remain
+readable: they had no universe, their time-series tables before format 5 load without the
 t-test columns, and formats 1 to 3 wrote plain CSV."""
-READABLE_FORMATS = (1, 2, 3, 4, 5)
+READABLE_FORMATS = (1, 2, 3, 4, 5, 6)
 METADATA = "evaluation.json"
 PERIODS = "ic_by_timestamp.csv"
 SUMMARY = "ic_summary.csv"
@@ -96,6 +97,7 @@ def save(evaluation: Evaluation, directory: Path) -> Path:
         "start": evaluation.start.isoformat(),
         "end": evaluation.end.isoformat(),
         "bar_seconds": evaluation.bar.total_seconds() if evaluation.bar is not None else None,
+        "universe": evaluation.universe,
     }
     (directory / METADATA).write_text(
         json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8"
@@ -170,6 +172,7 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
         quantiles=quantiles,
         time_series=time_series,
         persistence=persistence,
+        universe=bool(metadata.get("universe", False)),
     )
 
 

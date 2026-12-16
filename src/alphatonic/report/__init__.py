@@ -161,6 +161,16 @@ def _targets(config: EvaluationConfig) -> str:
     return text[0].upper() + text[1:]
 
 
+def _universe(evaluation: Evaluation) -> str | None:
+    """Describe a point-in-time universe by its average membership, or `None` without one."""
+    if not evaluation.universe:
+        return None
+    first = evaluation.periods.loc[evaluation.periods.horizon == evaluation.config.horizons[0]]
+    members = first.n_available.mean()
+    average = f"; {members:,.1f} members with a price per bar on average" if len(first) else ""
+    return f"Point in time: only members count at each bar{average}"
+
+
 def _units(target: str) -> str:
     return "σ of horizon volatility" if target == "vol_scaled" else "basis points"
 
@@ -498,6 +508,7 @@ def render_tearsheet(
             cs_metrics=_metrics(evaluation, time_series=False),
             ts_metrics=_metrics(evaluation, time_series=True),
             targets=_targets(config),
+            universe=_universe(evaluation),
             window=f"{evaluation.start:%Y-%m-%d %H:%M} → {evaluation.end:%Y-%m-%d %H:%M}",
             options=options,
             cs_available=cs_available,

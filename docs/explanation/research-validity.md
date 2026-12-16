@@ -104,6 +104,10 @@ concentrate around suspensions or distress, the measured association describes a
 A universe that excludes delisted assets can similarly favour survivors. Pair coverage measures
 availability on the supplied price grid while each asset is listed, from its first price to its
 last, not against a historical universe: an asset missing from the prices is not counted as missing.
+A point-in-time `universe` states the research population at each bar, such as an index's members
+on the day or the most traded assets by trailing volume; coverage is then measured against it.
+Membership must use only what was known at the bar: today's constituents applied to the past are
+a survivor list.
 
 Keeping gaps on the grid preserves lag meaning; it does not correct selection caused by those
 gaps. Neither a dependence-aware standard error nor a trial-count adjustment repairs this

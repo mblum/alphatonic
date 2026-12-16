@@ -220,6 +220,61 @@ def test_time_series_universe_test_null_size_with_partly_listed_assets(record_pr
     _null_size_with_listings(60311, 500, 8, 600, 3, _compact_lives, record_property)
 
 
+def _volume_universe(rng, bars, assets, size):
+    # The `size` assets with the largest persistent random "volume" at each bar: assets join
+    # and leave the universe every few dozen bars, independently of scores and returns.
+    volume = np.empty((bars, assets))
+    volume[0] = rng.normal(size=assets)
+    for t in range(1, bars):
+        volume[t] = 0.98 * volume[t - 1] + np.sqrt(1 - 0.98**2) * rng.normal(size=assets)
+    return (-volume).argsort(axis=1).argsort(axis=1) < size
+
+
+@pytest.mark.statistical
+def test_time_series_universe_test_null_size_with_changing_membership(record_property):
+    # Mechanism: `listed_panel` with 10 assets listed throughout, 600 bars and a 3-bar horizon;
+    # a point-in-time universe holds the 6 assets with the largest persistent random volume, so
+    # each asset's member bars come in runs separated by spells outside. As `evaluate` does,
+    # non-members have no score, and only member bars are expected. Under the null, scores and
+    # returns are independent. Estimand: a zero mean time-series IC. Method: the default
+    # eligibility rules and the universe EWC t-test of each method. Measure: rejections at 5%.
+    # R=500 gives MC SE .0097; the bound is the one-sided Bonferroni-adjusted binomial bound at
+    # size .08. Every replication must give a p-value.
+    repetitions, assets, bars, horizon = 500, 10, 600, 3
+    rejected = dict.fromkeys(METHODS, 0)
+    unavailable, eligible_total = 0, 0
+    for rep in range(repetitions):
+        x, y, ends, _ = listed_panel([60315, rep], assets, bars, horizon, lambda rng: {})
+        rng = np.random.default_rng([60315, rep, 1])
+        members = pd.DataFrame(
+            _volume_universe(rng, bars, assets, 6), index=x.index, columns=x.columns
+        )
+        x = x.where(members)
+        config = EvaluationConfig(
+            horizons=(horizon,), time_series={"target": "return", "bootstrap_samples": 0}
+        )
+        end = ends[bars - horizon]
+        table = window_table(x, y, config, horizon, x.index[0], end, ends, members=members)
+        mature = np.asarray(ends < end)
+        _, tests = hac_tests(x.loc[mature], y.loc[mature], table, horizon)
+        for method in METHODS:
+            p = tests[method]["hac_p_value"]
+            unavailable += not np.isfinite(p)
+            rejected[method] += int(p < 0.05)
+        eligible_total += int(table.loc[table.method == "pearson", "ic"].notna().sum())
+    record_property("repetitions", repetitions)
+    record_property("rejections", rejected)
+    record_property("unavailable", unavailable)
+    record_property("mean_eligible_assets", eligible_total / repetitions)
+    assert unavailable == 0, {"unavailable": unavailable, "denominator": repetitions}
+    bound = binom.ppf(1 - 0.01 / 3, repetitions, 0.08)
+    assert all(count <= bound for count in rejected.values()), {
+        "rejected": rejected,
+        "bound": bound,
+        "denominator": repetitions,
+    }
+
+
 @pytest.mark.statistical
 @pytest.mark.slow
 @pytest.mark.timeout(600)

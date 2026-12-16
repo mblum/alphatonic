@@ -67,6 +67,18 @@ def test_report_legacy_missing_analyses_and_empty_rejection(result, tmp_path):
         result.render_tearsheet()
 
 
+def test_report_states_a_point_in_time_universe(panel, config):
+    from alphatonic import evaluate
+
+    x, prices = panel
+    universe = pd.DataFrame(True, index=prices.index, columns=prices.columns)
+    universe.iloc[:, :2] = False  # three of five assets are members throughout
+    page = evaluate(x, prices, config, universe=universe).render_tearsheet()
+    assert "<dt>Universe</dt>" in page
+    assert "only members count at each bar; 3.0 members with a price per bar on average" in page
+    assert "<dt>Universe</dt>" not in evaluate(x, prices, config).render_tearsheet()
+
+
 def test_all_unavailable_report_keeps_nulls(result):
     result.periods[["spearman", "pearson"]] = float("nan")
     result.periods["status"] = "constant_signal"

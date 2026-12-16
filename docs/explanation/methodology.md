@@ -65,6 +65,11 @@ At each timestamp and horizon, the finite score/target pairs produce:
 - **Pearson IC**, the linear association, useful beside the rank IC.
 - Counts of available assets, scored assets and pairs, pair coverage, and a skip reason.
 
+An asset is available at a timestamp when it has a price there and, if a point-in-time `universe`
+was given, is a member then. A non-member's score is ignored. Its label is not affected: a
+position chosen while the asset is a member is held over the horizon even if the asset leaves the
+universe meanwhile.
+
 A constant score or target, or fewer than `min_assets` pairs, gives an undefined IC and never zero.
 Correlations whose magnitude is below 1e-12 are floating-point noise and are returned as exact zero;
 this matters for small cross-sections, where rank correlations take few discrete values and some are
@@ -109,7 +114,9 @@ needs `min_horizons` horizons too, or the status is `short_listing`. Expected ba
 whose label can end inside the window and lies between the asset's first and last price. So the
 deterministic end-of-window exclusion and the bars before a listing or after a delisting are not
 counted as missing data, but gaps in the prices while the asset is listed, and missing scores, are.
-An asset with no expected bars has `NaN` coverage. These are sample-size heuristics, not
+An asset with no expected bars has `NaN` coverage. With a point-in-time `universe`, only the
+bars at which the asset is a member count, as listed bars and as expected bars; fewer than
+`min_horizons` horizons of them gives `short_membership`. These are sample-size heuristics, not
 significance thresholds.
 
 Judging an asset on its listed part keeps the full-period view from describing survivors only:

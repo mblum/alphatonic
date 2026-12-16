@@ -62,6 +62,10 @@ class Evaluation:
     persistence: PersistenceEvaluation | None = None
     """Signal persistence tables; absent in evaluations saved before format 3."""
 
+    universe: bool = False
+    """Whether a point-in-time universe decided which assets counted at each bar. `False` for
+    evaluations saved before format 6."""
+
     def __repr__(self) -> str:
         """Describe the evaluation without printing its tables."""
         horizons = ", ".join(map(str, self.config.horizons))
@@ -141,9 +145,9 @@ class Evaluation:
 
         Returns:
             A dictionary with `format` (`"alphatonic.evaluation"`), `format_version`,
-            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, and the
-            tables under `cross_section`, `time_series` and `persistence` (the last two `None`
-            when the evaluation lacks them).
+            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `universe`, `metrics`,
+            and the tables under `cross_section`, `time_series` and `persistence` (the last two
+            `None` when the evaluation lacks them).
         """
         from alphatonic import __version__
 
@@ -158,6 +162,7 @@ class Evaluation:
             "start": jsonable(self.start),
             "end": jsonable(self.end),
             "bar_seconds": jsonable(self.bar),
+            "universe": self.universe,
             "metrics": self.metrics(),
             "cross_section": tables(
                 {"summary": self.summary, "periods": self.periods, "quantiles": self.quantiles}
@@ -251,6 +256,7 @@ def evaluate(
     prices: pd.DataFrame,
     config: EvaluationConfig | None = None,
     *,
+    universe: pd.DataFrame | None = None,
     progress: ProgressFactory = silent,
     **options: Any,
 ) -> Evaluation:
@@ -273,6 +279,12 @@ def evaluate(
             `NaN` (and infinity) mean no score.
         prices: Prices with one row per bar and one column per asset.
         config: The evaluation options.
+        universe: Point-in-time membership of the research universe: `True` where an asset is a
+            member at a bar, `False` where it is not, with a row for every bar of the window.
+            Only members count: a non-member's score is ignored, the cross-section counts only
+            members as available, and an asset's time-series IC uses its member bars. A label
+            still follows the asset's prices after it leaves the universe. An asset without a
+            column is never a member. `None` (the default) counts every asset with a price.
         progress: A progress display; see `alphatonic.progress`. Silent by default.
         **options: Fields of `EvaluationConfig`, such as `horizons=[1, 5, 21]`.
 
@@ -297,13 +309,15 @@ def evaluate(
     if config is not None and options:
         raise TypeError("pass either a config or keyword options, not both")
     config = config or EvaluationConfig(**options)
-    panel = prepare(factor, prices, config)
+    panel = prepare(factor, prices, config, universe)
     labels = {
         horizon: forward_returns(panel.prices, horizon, config.delay) for horizon in config.horizons
     }
     volatility, targets = _targets(labels, panel, config)
+    # An asset counts as available where it has a price and, given a universe, is a member.
+    available = panel.prices if panel.members is None else panel.prices.where(panel.members)
     periods, summary, quantiles = cross_sectional_ic(
-        panel.factor, targets["cross_sectional"], panel.prices, config, progress
+        panel.factor, targets["cross_sectional"], available, config, progress
     )
     time_series = evaluate_time_series(
         panel.factor,
@@ -314,6 +328,7 @@ def evaluate(
         panel.end,
         progress,
         history=panel.history,
+        members=panel.members,
     )
     return Evaluation(
         config=config,
@@ -326,7 +341,8 @@ def evaluate(
         time_series=time_series,
         forward_returns=labels,
         volatility=volatility,
-        persistence=evaluate_persistence(panel.factor, panel.prices, config),
+        persistence=evaluate_persistence(panel.factor, available, config),
+        universe=panel.members is not None,
     )
 
 

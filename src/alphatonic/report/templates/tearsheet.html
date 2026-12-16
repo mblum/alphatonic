@@ -72,6 +72,7 @@
         <div><dt>Execution delay</dt><dd>{{ config.delay }} bar{{ '' if config.delay == 1 else 's' }}</dd></div>
         <div><dt>Score buckets</dt><dd>{{ config.quantiles }} quantiles</dd></div>
         <div class="wide"><dt>Return targets</dt><dd>{{ targets }} · {{ method('method-design', 'design') }}</dd></div>
+        {% if universe %}<div class="wide"><dt>Universe</dt><dd>{{ universe }}</dd></div>{% endif %}
         {% for label, value in context.items() %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
       </dl>
     </article>
