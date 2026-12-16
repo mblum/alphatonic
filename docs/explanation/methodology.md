@@ -139,6 +139,8 @@ not trading thresholds.
 <span id="trials-and-the-holdout"></span>
 [Trials, selection and the holdout](research-validity.md) explains how the research process
 changes the interpretation of an evaluation, including trial counts and chronological boundaries.
+[Selection and overfitting checks](selection-checks.md) compare the IC series of a family's trials:
+their effective number, the probability of backtest overfitting and the stability of their ranking.
 
 <span id="interpretation-and-limitations"></span>
 [Dependence and uncertainty](inference.md#assumptions-and-failure-modes) covers inferential

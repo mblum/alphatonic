@@ -75,7 +75,9 @@ print(study.board()["trials"].tolist())
 
 The count is a lower bound on what you tried: variants you ran outside the study, or dropped before
 evaluating them, are not in it. Never delete a trial's directory to tidy up; removing the failures
-makes the survivors look better than they are.
+makes the survivors look better than they are. To see how conservative the count is for close
+variants, and whether the best variant keeps its place on other parts of the sample, [check the
+family for overfitting](check-overfitting.md).
 
 ## Compute the signal from data before the window
 

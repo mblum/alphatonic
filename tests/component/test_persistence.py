@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from alphatonic import Evaluation
@@ -89,3 +91,13 @@ def test_replacing_evaluation_without_time_series_removes_stale_tables(result, t
     result.save(tmp_path)
     assert not list(tmp_path.glob("ts_*.csv*"))
     assert Evaluation.load(tmp_path).time_series is None
+
+
+@pytest.mark.parametrize("version", [1, 5])
+def test_ic_series_read_alone_from_plain_and_compressed_tables(version):
+    from alphatonic.persistence import load_ic
+
+    series = load_ic(DATA / f"v{version}", 1)
+    assert list(series.index) == list(pd.to_datetime(["2024-01-01", "2024-01-02"], utc=True))
+    assert series.iloc[0] == 1.0 and np.isnan(series.iloc[1])
+    assert load_ic(DATA / f"v{version}", 5).empty

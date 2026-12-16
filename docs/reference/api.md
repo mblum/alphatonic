@@ -24,13 +24,27 @@ progress utilities live in the submodules shown below.
 
 ::: alphatonic.Study
     options:
-      members: [window, evaluate, trials, unreadable, trial, evaluation, render_tearsheet, board, to_dict]
+      members: [window, evaluate, trials, unreadable, trial, evaluation, render_tearsheet, board, to_dict, ic_by_timestamp, ic_correlation, effective_trials, backtest_overfitting, rank_stability]
 
 ::: alphatonic.Trial
 
 ::: alphatonic.HoldoutError
 
 ::: alphatonic.UnknownTrialError
+
+### Selection checks
+
+The `Study` methods above read a family's IC series and call these functions. Call them directly
+on any table of ICs with one column per trial, such as some columns of `Study.ic_by_timestamp`.
+The [results reference](results.md#selection-checks) lists the fields of their results.
+
+::: alphatonic.selection
+    options:
+      members: [ic_correlation, effective_trials, backtest_overfitting, rank_stability, Statistic, MIN_OVERLAP, MIN_BLOCK, MAX_BLOCKS]
+
+::: alphatonic.BacktestOverfitting
+
+::: alphatonic.RankStability
 
 ### Serve a study
 

@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Selection checks for a family of trials, computed from the IC series the study already saved.
+  `Study.effective_trials` gives each family's effective number of independent trials beside the
+  board's trial count, so that near-copies no longer look like separate ideas;
+  `Study.backtest_overfitting` estimates the probability that the variant with the best in-sample
+  IC ranks at or below the median on the rest of the sample (combinatorially symmetric
+  cross-validation, with overlapping labels purged between blocks); `Study.rank_stability` says
+  whether the ranking of the variants holds from one period to the next.
+  `Study.ic_by_timestamp` and `Study.ic_correlation` return the series and their correlations, and
+  `alphatonic.selection` runs the checks on any subset of trials. The board and its adjusted
+  p-values are unchanged.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

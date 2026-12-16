@@ -1,6 +1,7 @@
 """Scalar mathematical references, deliberately independent of package helpers."""
 
-from math import fsum, sqrt
+from itertools import combinations
+from math import fsum, log, sqrt
 
 import numpy as np
 
@@ -119,3 +120,59 @@ def ewc(values, dof):
             for c in range(k)
         ]
     )
+
+
+def split(rows, count, gap):
+    """Row positions of `count` consecutive blocks `gap` rows apart, the first ones longest."""
+    usable = rows - gap * (count - 1)
+    blocks, start = [], 0
+    for block in range(count):
+        size = usable // count + (1 if block < usable % count else 0)
+        blocks.append(list(range(start, start + size)))
+        start += size + gap
+    return blocks
+
+
+def performance(values, statistic):
+    """Mean of a list, or mean over its sample standard deviation (`NaN` if that is zero)."""
+    mean = fsum(values) / len(values)
+    if statistic == "mean":
+        return mean
+    std = sqrt(fsum((v - mean) ** 2 for v in values) / (len(values) - 1))
+    return mean / std if std > 1e-12 else np.nan
+
+
+def cscv(table, blocks, statistic="mean", purge=0):
+    """Combinatorially symmetric cross-validation (Bailey et al. 2017), split by split.
+
+    `table` is a list of rows of trial ICs; rows with a missing value are dropped. Returns the
+    PBO and one tuple per split: selected column, in-sample and out-of-sample performance of
+    it, its out-of-sample rank among all columns (average ranks, 1 the worst) and the logit.
+    """
+    rows = [list(map(float, row)) for row in table if all(np.isfinite(v) for v in row)]
+    n = len(rows[0])
+    parts = split(len(rows), blocks, purge)
+    splits = []
+    for chosen in combinations(range(blocks), blocks // 2):
+        inside = [i for b in chosen for i in parts[b]]
+        outside = [i for b in range(blocks) if b not in chosen for i in parts[b]]
+        own = [performance([rows[i][j] for i in inside], statistic) for j in range(n)]
+        rest = [performance([rows[i][j] for i in outside], statistic) for j in range(n)]
+        # Performances that agree to 12 decimal places are ties.
+        best = max(range(n), key=lambda j: (round(own[j], 12), -j))
+        rank = ranks([round(v, 12) for v in rest])[best]
+        splits.append((best, own[best], rest[best], rank, log(rank / (n + 1 - rank))))
+    pbo = sum(logit <= 0 for *_, logit in splits) / len(splits)
+    return pbo, splits
+
+
+def period_rank_correlations(table, periods, statistic="mean", purge=0):
+    """Spearman correlations of the columns' performance between consecutive periods."""
+    rows = [list(map(float, row)) for row in table if all(np.isfinite(v) for v in row)]
+    n = len(rows[0])
+    parts = split(len(rows), periods, purge)
+    scores = [
+        [performance([rows[i][j] for i in part], statistic) for j in range(n)] for part in parts
+    ]
+    scores = [[round(v, 12) for v in score] for score in scores]
+    return [correlation(a, b, "spearman") for a, b in zip(scores, scores[1:], strict=False)]
