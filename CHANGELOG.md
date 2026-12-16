@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Evaluation.break_even` and a tearsheet section report the break-even cost at each horizon: the
+  cost per unit of notional traded, in basis points, at which a simple book built from the scores
+  would earn nothing. Two stated conventions build the book: rank weights across assets
+  (dollar-neutral, gross exposure 1) and each asset's score divided by its volatility, with each
+  bar's positions held for the horizon. The table also gives the mean gross return, turnover and
+  exposure, and a Newey–West test of the gross return; `metrics()` adds
+  `break_even.<cs|ts>.h<horizon>.<statistic>`, and `to_dict()` a `break_even` table. It is a
+  diagnostic under those conventions: alphatonic still does not model costs, market impact,
+  financing or funding. See the new pages "Break-even cost" and "Read the break-even cost".
+
+### Changed
+
+- Saved evaluations are format 6, which adds `break_even.csv.gz`. Formats 1 to 5 still load, with
+  `break_even` set to `None`.
+- `Evaluation.volatility` now always holds the one-bar volatility estimate, which the break-even
+  cost needs, instead of only when a target is `vol_scaled`.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

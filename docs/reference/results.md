@@ -13,8 +13,9 @@ return, or the vol-scaled forward return (see [targets and scaling](../explanati
 
 `result.forward_returns` maps each horizon to a DataFrame of raw forward returns on the evaluation
 grid. These remain raw returns even when an analysis uses a volatility-scaled target.
-`result.volatility` holds the one-bar volatility estimates when scaling is needed, otherwise `None`.
-Neither is saved by `save()` or included in `to_dict()`.
+`result.volatility` holds the one-bar volatility estimates, which volatility-scaled targets and the
+time-series positions of the [break-even cost](#break-even-cost) use. Neither is saved by `save()`
+or included in `to_dict()`, so both are empty or `None` after `load()`.
 
 ## Cross-sectional tables
 
@@ -122,6 +123,8 @@ String-valued columns (such as `bootstrap_status`) are omitted. Both analyses co
 available statistics.
 
 Persistence metrics use a separate naming scheme; see [signal persistence](#signal-persistence).
+Break-even metrics are named `break_even.<cs|ts>.h<horizon>.<column>`; see [break-even
+cost](#break-even-cost).
 
 ## JSON documents
 
@@ -150,6 +153,7 @@ renaming, removing or reinterpreting one increments it.
 | `cross_section` | The tables `summary`, `periods` and `quantiles`. |
 | `time_series` | The tables `assets`, `monthly`, `rolling`, `summary` and `quantiles`, or null. |
 | `persistence` | The tables `periods`, `quantiles`, `assets` and `summary`, or null. |
+| `break_even` | The break-even table, or null for evaluations saved before format 6. |
 
 Nothing is recomputed, so the document holds what the tearsheet draws. Forward returns and
 volatilities are left out, as by `save`. The `rolling` table dominates its size, which grows with
@@ -186,11 +190,12 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, which adds the break-even table; formats 1 to 5 remain readable, without it: format 5 adds the `hac_*` columns to the time-series `assets` and `summary` tables, which formats 1 to 4 load without, format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |
 | `ts_assets.csv.gz`, `ts_monthly.csv.gz`, `ts_rolling.csv.gz`, `ts_summary.csv.gz`, `ts_quantiles.csv.gz` | The time-series tables, always written for new evaluations. |
+| `break_even.csv.gz` | The break-even table, written from format 6. |
 
 Every table is gzip-compressed CSV. Formats 1 to 3 wrote the same tables as plain `.csv` files
 (`ic_summary.csv`, and so on); they load as before.
@@ -230,6 +235,48 @@ Spearman IC, its t-statistic, its p-value, and that p-value times `trials`, at m
 `ts_cosine_t`, `ts_cosine_p` and `ts_cosine_adjusted_p` (the same for the cosine), `ts_timing` (the
 cosine's timing part), `trials` and `holdout_uses` (per family), `note`, and one column per context
 key.
+
+## Break-even cost
+
+`result.break_even` holds the break-even cost of two stated sizing conventions at each horizon:
+the gross return of a book built from the scores divided by the notional it trades. See [break-even
+cost](../explanation/break-even-cost.md) for the conventions and what they leave out. It is `None`
+for evaluations saved before format 6.
+
+The rows come in the order `cs`, `ts`, `asset`, each by horizon in the configured order, and the
+asset rows by the order of the price table's columns:
+
+| `scope` | Book |
+| --- | --- |
+| `cs` | Rank weights within each bar: long as much as short, gross exposure 1 per cohort. |
+| `ts` | Each asset holds its score divided by its ex-ante volatility; all assets together. |
+| `asset` | The `ts` positions of one asset, named in `asset`. |
+
+| Column | Contents |
+| --- | --- |
+| `scope`, `horizon`, `asset` | The row's keys; `asset` is empty except for scope `asset`. |
+| `n_bars` | Bars used: bars `horizon` to `T − 1 − delay − horizon` of `T`, less those on which a held asset has no finite one-bar return. |
+| `n_held` | Of those, bars on which the book holds a position. |
+| `mean_gross_return` | Mean over the used bars of the book's return, as a decimal: per unit of capital for `cs`, in position units (score ÷ volatility) for `ts` and `asset`. |
+| `mean_turnover` | Mean notional traded per bar, buys and sells together, in the same units. |
+| `mean_exposure` | Mean gross exposure (sum of absolute positions), in the same units. |
+| `break_even_bps` | `1e4 · mean_gross_return / mean_turnover`: the cost per unit traded, in basis points, at which the gross return is used up. Negative when the gross return is. |
+| `hac_lags` | Lags used: `max(horizon − 1, L)`, with `L` as in the cross-sectional `summary`. |
+| `hac_se`, `hac_z`, `hac_p_value` | Newey–West standard error of `mean_gross_return`, z-statistic and two-sided normal p-value. |
+| `status` | Why a value is missing (below). |
+
+Statuses, first applicable: `no_bars` (the window is shorter than `delay + 2 · horizon + 1` bars);
+for `cs`, `insufficient_assets` (no bar has `min_assets` pairs) or `constant_signal` (every bar with
+enough pairs has tied scores); for `asset`, `no_signal` (no pairs), `no_volatility` (no pair with a
+volatility estimate) or `zero_signal` (every such score is zero); for `ts`, `no_position`;
+`missing_returns` (a position is held, but never on a bar where every held asset has a finite
+one-bar return); `zero_turnover` (the book never trades: the break-even cost is `NaN`, the means
+and the test remain); otherwise `valid`. Every statistic of a row without `valid` or `zero_turnover`
+is `NaN`.
+
+`metrics()` includes the finite numbers of the `cs` and `ts` rows as
+`break_even.<cs|ts>.h<horizon>.<column>`, such as `break_even.ts.h5.break_even_bps`; asset rows are
+left out.
 
 ## Signal persistence
 

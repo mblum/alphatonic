@@ -150,6 +150,12 @@ can establish about an investment strategy.
 [Signal persistence](signal-persistence.md) measures score changes independently of return labels.
 Its sampling rules and diagnostic definitions are maintained on that page.
 
+<span id="break-even-cost"></span>
+[Break-even cost](break-even-cost.md) turns the scores into positions by two stated conventions,
+rank weights across assets and scores divided by volatility within each asset, holds each cohort
+for the horizon, and divides the book's gross return by the notional it trades. Its members are
+the pairs of the IC at that horizon. The page states its accounting and what it leaves out.
+
 ## References
 
 - Spearman, C. (1904). [The Proof and Measurement of Association between Two Things][spearman].

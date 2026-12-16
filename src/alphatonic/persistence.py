@@ -15,16 +15,18 @@ from alphatonic.signal_persistence import TABLES as PERSISTENCE_TABLES
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.time_series import TABLES, TimeSeriesEvaluation
 
-FORMAT_VERSION = 5
-"""Format 5 adds the t-tests to the time-series `assets` and `summary` tables, and format 4
-gzips the tables. Formats 1 to 4 remain readable: their time-series tables load without the
-t-test columns, and formats 1 to 3 wrote plain CSV."""
-READABLE_FORMATS = (1, 2, 3, 4, 5)
+FORMAT_VERSION = 6
+"""Format 6 adds the break-even table, format 5 the t-tests to the time-series `assets` and
+`summary` tables, and format 4 gzips the tables. Formats 1 to 5 remain readable: they load
+without a break-even table, formats 1 to 4 without the t-test columns, and formats 1 to 3 wrote
+plain CSV."""
+READABLE_FORMATS = (1, 2, 3, 4, 5, 6)
 METADATA = "evaluation.json"
 PERIODS = "ic_by_timestamp.csv"
 SUMMARY = "ic_summary.csv"
 MONTHLY = "ic_monthly.csv"
 QUANTILES = "cs_quantiles.csv"
+BREAK_EVEN = "break_even.csv"
 TIME_COLUMNS = {
     "periods": ["timestamp"],
     "quantiles": ["timestamp"],
@@ -89,6 +91,10 @@ def save(evaluation: Evaluation, directory: Path) -> Path:
         for name in PERSISTENCE_TABLES:
             for suffix in ("", ".gz"):
                 (directory / f"persistence_{name}.csv{suffix}").unlink(missing_ok=True)
+    if evaluation.break_even is not None:
+        _write(evaluation.break_even, directory, BREAK_EVEN)
+    else:
+        (directory / f"{BREAK_EVEN}.gz").unlink(missing_ok=True)
     metadata = {
         "format_version": FORMAT_VERSION,
         "alphatonic_version": _version(),
@@ -158,6 +164,11 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
                 for name in PERSISTENCE_TABLES
             }
         )
+    break_even = (
+        _read(directory, BREAK_EVEN, "break_even")
+        if _file(directory, BREAK_EVEN).is_file()
+        else None
+    )
     return Evaluation(
         config=config,
         start=_window_bound(metadata.get("start"), config.start, periods.timestamp.min()),
@@ -170,6 +181,7 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
         quantiles=quantiles,
         time_series=time_series,
         persistence=persistence,
+        break_even=break_even,
     )
 
 

@@ -247,8 +247,10 @@ The current [calibration suite][calibration] contains:
 | EWC null test | 2000 independent Gaussian series of length 128; 8 terms | The Gaussian mean case and its t reference distribution |
 | Expanded EWC test | 10000 Gaussian series of length 512; 16 terms; null and mean shift 0.3 | Rejection and power in that location model |
 | Expanded paired bootstrap | 2000 replications; 60 bars, two assets, common return shocks; independent scores; blocks of 3 and 200 draws | Coverage and availability of the equal-asset Spearman interval in that design; an upper noncoverage bound allowing 0.04 excess |
+| Break-even gross-return test | 2000 replications; 300 bars and 8 assets at horizons 1 and 5 (expanded: 1000 bars, 20 assets, horizons 1, 5 and 20); scores AR(1) with persistence 0.9, independent of returns with a common shock and clustered volatility | Size of the [break-even](break-even-cost.md#uncertainty) books' Newey–West test; rejection bounds 0.02 to 0.08 |
 
-The last two experiments are marked `slow` and run with `--extended`. Binomial bounds account for
+The expanded experiments are marked `slow` and run with `--extended`. The break-even
+experiments are in [`test_break_even.py`][break-even-calibration]. Binomial bounds account for
 Monte Carlo error; at a rejection probability of 0.05, 2000 replications have standard error
 $\sqrt{0.05(1-0.05)/2000}\approx0.0049$. The bootstrap's 200 draws per replication are not 200
 additional independent experiments.
@@ -286,4 +288,5 @@ validation.
 [blocks]: https://public.econ.duke.edu/~ap172/Politis_White_2004.pdf
 [stambaugh]: https://www.nber.org/papers/t0240
 [calibration]: https://github.com/mblum/alphatonic/blob/master/tests/statistical/test_calibration.py
+[break-even-calibration]: https://github.com/mblum/alphatonic/blob/master/tests/statistical/test_break_even.py
 [testing]: https://github.com/mblum/alphatonic/blob/master/TESTING.md#statistical-validation

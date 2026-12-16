@@ -7,8 +7,11 @@ prices in pandas DataFrames to produce information coefficients, uncertainty est
 
 alphatonic evaluates predictive association between supplied scores and future returns. An
 information coefficient (IC) does not establish that a trading strategy is profitable. The library
-does not build factors, neutralise exposures, construct portfolios or simulate costs and P&L.
-Close-to-close labels do not establish that a trade could execute at the observed price.
+does not build factors, neutralise exposures or construct portfolios. It reports a
+[break-even cost](explanation/break-even-cost.md): the cost per unit traded at which a simple book,
+sized by a stated convention, would earn nothing. It does not model costs, market impact, financing
+or funding, and does not simulate P&L. Close-to-close labels do not establish that a trade could
+execute at the observed price.
 
 A high IC can reflect sector or other common exposures rather than skill beyond a benchmark.
 Neutralise scores before evaluating if that is the research question. The

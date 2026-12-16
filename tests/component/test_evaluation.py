@@ -20,7 +20,8 @@ def test_options_equivalent_ic_order_metrics_and_export(panel, config):
     assert "Evaluation(horizons=" in repr(a)
     metrics = a.metrics()
     assert metrics and all(isinstance(v, float) and np.isfinite(v) for v in metrics.values())
-    assert {"cs", "ts", "persistence"} == {key.split(".")[0] for key in metrics}
+    assert {"cs", "ts", "persistence", "break_even"} == {key.split(".")[0] for key in metrics}
+    assert {key.split(".")[1] for key in metrics if key.startswith("break_even.")} == {"cs", "ts"}
     doc = a.to_dict()
     json.dumps(doc, allow_nan=False)
     assert doc["format"] == "alphatonic.evaluation" and doc["format_version"] == 1
@@ -29,11 +30,13 @@ def test_options_equivalent_ic_order_metrics_and_export(panel, config):
         stored = doc["cross_section"][name]
         assert list(stored) == list(table)
         assert all(len(v) == len(table) for v in stored.values())
+    assert list(doc["break_even"]) == list(a.break_even)
+    assert doc["break_even"]["asset"][:4] == [None] * 4  # the cs and ts rows of both horizons
 
 
 @pytest.mark.parametrize("cs", ["return", "vol_scaled"])
 @pytest.mark.parametrize("ts", ["return", "vol_scaled"])
-def test_targets_keep_raw_labels_and_volatility_presence(panel, config, cs, ts):
+def test_targets_keep_raw_labels_and_volatility_estimate(panel, config, cs, ts):
     from alphatonic.evaluation import _targets
     from alphatonic.inputs import prepare
 
@@ -55,10 +58,8 @@ def test_targets_keep_raw_labels_and_volatility_presence(panel, config, cs, ts):
     a = evaluate(factor, prices, config)
     panel_data = prepare(factor, prices, config)
     _, targets = _targets(a.forward_returns, panel_data, config)
-    if cs == ts == "return":
-        assert a.volatility is None
-    else:
-        same_numbers(a.volatility, vol)
+    # The break-even cost's time-series positions need the estimate whatever the targets are.
+    same_numbers(a.volatility, vol)
     for h in config.horizons:
         same_numbers(a.forward_returns[h], labels[h])
         for analysis, kind in [("cross_sectional", cs), ("time_series", ts)]:

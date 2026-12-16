@@ -43,6 +43,7 @@ To run the tests, follow "Local test execution" in [TESTING.md].
 | Cross-sectional IC | `cross_section.py` |
 | Time-series windows, bootstrap, monthly statistics | `time_series.py` |
 | Signal persistence | `signal_persistence.py` |
+| Break-even cost | `break_even.py` |
 | `evaluate`, `Evaluation`, metrics | `evaluation.py` |
 | JSON values of results (`to_dict`) | `export.py` |
 | Saving and loading | `persistence.py` |

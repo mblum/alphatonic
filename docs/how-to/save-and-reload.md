@@ -16,6 +16,7 @@ later = Evaluation.load("runs/momentum-20")
 assert later.forward_returns == {}
 assert later.volatility is None
 assert later.persistence is not None
+assert later.break_even is not None
 later.tearsheet("report.html", options=ReportOptions(rolling_window="14D"))
 ```
 
@@ -36,6 +37,7 @@ gives each completed trial its own directory.
 | `cs_quantiles.csv.gz` | `quantiles`: mean return per score bucket. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Score, rank and bucket changes at each configured lag. |
 | `ts_assets.csv.gz`, `ts_monthly.csv.gz`, `ts_rolling.csv.gz`, `ts_summary.csv.gz`, `ts_quantiles.csv.gz` | The time-series tables, always written for new evaluations. |
+| `break_even.csv.gz` | `break_even`: the break-even cost of both sizing conventions per horizon. |
 
 The tables are gzip-compressed CSV, which `pandas.read_csv` reads as it is, and keep missing values
 as empty cells. Compression matters because a table has a row for every timestamp: 20 assets of
@@ -69,8 +71,8 @@ their time-series tables have no `cosine` rows. Older configurations with `mode`
 retired setting is ignored and tables are preserved without recomputing missing analyses. Older
 cross-sectional-only directories can therefore have `time_series=None`. Formats 1 and 2 have no
 persistence tables, so they load with `persistence=None`. Formats 1 to 3 wrote plain `.csv` files
-and still load; saving over such a directory replaces them with `.csv.gz` files. Current saves use
-format 5.
+and still load; saving over such a directory replaces them with `.csv.gz` files. Formats 1 to 5 have
+no break-even table, so they load with `break_even=None`. Current saves use format 6.
 
 ## Keep experiments reproducible
 
