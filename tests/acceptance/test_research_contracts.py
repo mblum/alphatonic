@@ -104,3 +104,63 @@ def test_known_time_series_positive_negative_and_zero_association(config):
     ].set_index("asset")
     np.testing.assert_allclose(pearson.ic, [1, -1, 0], atol=2e-12)
     assert pearson.n_pairs.tolist() == [6, 6, 6]
+
+
+@pytest.mark.parametrize("target", ["return", "vol_scaled"])
+def test_zero_cash_flows_reproduce_the_price_return_evaluation_exactly(panel, config, target):
+    x, p = panel
+    p = p.copy()
+    p.iloc[30:33, 1] = np.nan
+    config = config.model_copy(
+        update={
+            "target": target,
+            "vol_span": 20,
+            "vol_min_bars": 5,
+            "time_series": config.time_series.model_copy(update={"target": target}),
+        }
+    )
+    price = evaluate(x, p, config)
+    total = evaluate(x, p, config, cash_flows=p * 0 + 0.0)
+    assert (price.returns, total.returns) == ("price", "total")
+    for name in ["periods", "summary", "quantiles"]:
+        pd.testing.assert_frame_equal(getattr(total, name), getattr(price, name), check_exact=True)
+    for subsystem in ["time_series", "persistence"]:
+        for name, table in getattr(price, subsystem).tables().items():
+            stored = getattr(total, subsystem).tables()[name]
+            pd.testing.assert_frame_equal(stored, table, check_exact=True)
+    for h in config.horizons:
+        assert total.forward_returns[h].equals(price.forward_returns[h])
+    assert (total.volatility is None) == (price.volatility is None)
+    if price.volatility is not None:
+        assert total.volatility.equals(price.volatility)
+
+
+def test_known_carry_changes_the_cross_sectional_ic_as_the_oracle_computes(config):
+    # Price returns are noise unrelated to the scores, and each asset's funding is proportional
+    # to its score: a long in a high-scored asset is paid to hold it. The price-return rank IC
+    # is noise; the total-return rank IC is what the oracle computes from compounded total
+    # returns.
+    from tests.support.oracles import correlation, total_returns
+
+    rng = np.random.default_rng(31)
+    index = pd.date_range("2024-01-01", periods=40, freq="8h", tz="UTC")
+    columns = [f"perp{j}" for j in range(8)]
+    scores = rng.normal(size=(40, 8))
+    prices = 100 * np.cumprod(1 + rng.normal(0, 0.002, (40, 8)), axis=0)
+    flows = np.vstack([np.zeros((1, 8)), 0.002 * scores[:-1]])  # funding set at the score's bar
+    x = pd.DataFrame(scores, index=index, columns=columns)
+    p = pd.DataFrame(prices, index=index, columns=columns)
+    c = pd.DataFrame(flows, index=index, columns=columns)
+    config = config.model_copy(update={"horizons": (1, 3)})
+    total = evaluate(x, p, config, cash_flows=c)
+    price = evaluate(x, p, config)
+    for h in config.horizons:
+        labels = total_returns(prices, flows, h)
+        expected = [correlation(scores[t], labels[t], "spearman") for t in range(40)]
+        actual = total.ic()[h].to_numpy()
+        np.testing.assert_allclose(actual, expected, atol=2e-12, equal_nan=True)
+        assert np.isnan(actual[-h:]).all() and np.isfinite(actual[:-h]).all()
+        # The carry of the first bar is the score's; later bars carry later scores, so the IC
+        # falls with the horizon but stays well above the price-return IC.
+        mean_total, mean_price = np.nanmean(actual), np.nanmean(price.ic()[h].to_numpy())
+        assert mean_total > (0.5 if h == 1 else 0.2) and abs(mean_price) < 0.1

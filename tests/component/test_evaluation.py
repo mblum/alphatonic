@@ -72,3 +72,45 @@ def test_progress_hook_does_not_change_results(panel, config, progress_log):
     b = evaluate(*panel, config)
     same_frame(a.summary, b.summary)
     assert events and events[-1][0] == "close"
+
+
+@pytest.mark.parametrize("delay", [0, 2])
+def test_total_return_labels_targets_and_volatility_follow_the_oracle(panel, config, delay):
+    from alphatonic.evaluation import _targets
+    from alphatonic.inputs import prepare
+
+    factor, prices = panel
+    prices = prices.copy()
+    prices.iloc[40:43, 0] = np.nan
+    rng = np.random.default_rng(21)
+    flows = prices * 0 + rng.normal(0, 0.003, prices.shape)
+    flows.iloc[60, 2] = np.nan  # unknown: labels across it, and its one-bar return, are missing
+    config = config.model_copy(
+        update={
+            "delay": delay,
+            "target": "vol_scaled",
+            "vol_span": 20,
+            "vol_min_bars": 5,
+        }
+    )
+    values, cash = prices.to_numpy(), flows.to_numpy()
+    labels = {h: oracles.total_returns(values, cash, h, delay) for h in config.horizons}
+    vol = np.column_stack(
+        [
+            oracles.volatility(values[:, j], config.vol_span, config.vol_min_bars, flows=cash[:, j])
+            for j in range(values.shape[1])
+        ]
+    )
+    with pytest.warns(UserWarning, match="unknown"):
+        a = evaluate(factor, prices, config, cash_flows=flows)
+    assert a.returns == "total" and a.to_dict()["returns"] == "total"
+    same_numbers(a.volatility, vol)
+    with pytest.warns(UserWarning, match="unknown"):
+        panel_data = prepare(factor, prices, config, flows)
+    _, targets = _targets(a.forward_returns, panel_data, config)
+    for h in config.horizons:
+        same_numbers(a.forward_returns[h], labels[h])
+        same_numbers(targets["cross_sectional"][h], labels[h] / (vol * np.sqrt(h)))
+        same_numbers(targets["time_series"][h], labels[h])
+    price = evaluate(factor, prices, config)
+    assert price.returns == "price" and price.to_dict()["returns"] == "price"

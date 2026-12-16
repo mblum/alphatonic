@@ -6,6 +6,27 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Labels can be total returns. Pass `cash_flows` to `evaluate` or `Study.evaluate`, a table shaped
+  like the prices holding what a long receives over each bar as a fraction of the previous price
+  (negative for funding paid by longs, positive for a dividend on its ex-date), and the labels
+  compound `p[k] / p[k-1] - 1 + c[k]` over the horizon instead of being the price return. The
+  volatility of `vol_scaled` targets then uses the same one-bar total returns, so a dividend's
+  ex-date drop no longer counts as volatility. An unknown (`NaN`) cash flow removes every label
+  across its bar, with a warning, and cash flows between price rows, missing assets and total
+  returns of -100% or less are errors. Without `cash_flows` nothing changes, and zero cash flows
+  give the same results exactly. `forward_returns` and `bar_volatility` take `cash_flows` too.
+- `Evaluation.returns` says whether the labels are `price` or `total` returns. It is saved, included
+  in `to_dict()`, and shown in the tearsheet's study design under "Forward returns", so "net of
+  funding" no longer needs to be recorded by hand. A study's data fingerprint covers the cash flows
+  when they are given and is unchanged otherwise.
+
+### Changed
+
+- `Evaluation.save` writes evaluation format 6, which records `returns`. Formats 1 to 5 still load,
+  as price returns; earlier versions of alphatonic refuse format 6 with an error naming it.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

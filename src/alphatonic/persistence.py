@@ -15,11 +15,15 @@ from alphatonic.signal_persistence import TABLES as PERSISTENCE_TABLES
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.time_series import TABLES, TimeSeriesEvaluation
 
-FORMAT_VERSION = 5
-"""Format 5 adds the t-tests to the time-series `assets` and `summary` tables, and format 4
-gzips the tables. Formats 1 to 4 remain readable: their time-series tables load without the
-t-test columns, and formats 1 to 3 wrote plain CSV."""
-READABLE_FORMATS = (1, 2, 3, 4, 5)
+FORMAT_VERSION = 6
+"""Format 6 records whether the labels were price or total returns (`returns`), format 5 adds the
+t-tests to the time-series `assets` and `summary` tables, and format 4 gzips the tables.
+Formats 1 to 5 remain readable: they predate cash flows and load as price returns, their
+time-series tables load without the t-test columns before format 5, and formats 1 to 3 wrote
+plain CSV."""
+READABLE_FORMATS = (1, 2, 3, 4, 5, 6)
+RETURNS = ("price", "total")
+"""What the labels of an evaluation can be."""
 METADATA = "evaluation.json"
 PERIODS = "ic_by_timestamp.csv"
 SUMMARY = "ic_summary.csv"
@@ -96,6 +100,7 @@ def save(evaluation: Evaluation, directory: Path) -> Path:
         "start": evaluation.start.isoformat(),
         "end": evaluation.end.isoformat(),
         "bar_seconds": evaluation.bar.total_seconds() if evaluation.bar is not None else None,
+        "returns": evaluation.returns,
     }
     (directory / METADATA).write_text(
         json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8"
@@ -170,7 +175,20 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
         quantiles=quantiles,
         time_series=time_series,
         persistence=persistence,
+        returns=_returns(metadata, directory),
     )
+
+
+def _returns(metadata: dict, directory: Path) -> Literal["price", "total"]:
+    """What the labels were. Formats 1 to 5, and tables without metadata, predate cash flows."""
+    if metadata.get("format_version", 1) < 6:
+        return "price"
+    value = metadata.get("returns")
+    if value not in RETURNS:
+        raise ValueError(
+            f"{directory / METADATA} gives returns {value!r}; expected 'price' or 'total'"
+        )
+    return cast(Literal["price", "total"], value)
 
 
 def _step(periods: pd.DataFrame) -> pd.Timedelta:

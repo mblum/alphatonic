@@ -23,8 +23,9 @@ instead. Supplied text is escaped and shown literally.
 
 ## 1. Check the study design
 
-Confirm the UTC evaluation window, horizons, delay and return targets at the top of the page. The
-window end is exclusive. Horizons count price rows; chart windows such as `"30D"` count calendar
+Confirm the UTC evaluation window, horizons, delay, forward returns and return targets at the top of
+the page. The window end is exclusive. "Forward returns" says whether the labels are price returns or
+total returns that include the cash flows passed to `evaluate`, such as funding or dividends. Horizons count price rows; chart windows such as `"30D"` count calendar
 time. Context fields are facts supplied by the caller, not checks performed by the library.
 
 ## 2. Read the overview

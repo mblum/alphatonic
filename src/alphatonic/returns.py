@@ -6,7 +6,13 @@ import numpy as np
 import pandas as pd
 
 
-def forward_returns(prices: pd.DataFrame, horizon: int, delay: int = 0) -> pd.DataFrame:
+def forward_returns(
+    prices: pd.DataFrame,
+    horizon: int,
+    delay: int = 0,
+    *,
+    cash_flows: pd.DataFrame | None = None,
+) -> pd.DataFrame:
     """Compute exact-horizon simple returns, requiring an unbroken path of prices.
 
     For the bar at row `t`, the label is `prices[t + delay + horizon] / prices[t + delay] - 1`.
@@ -15,10 +21,20 @@ def forward_returns(prices: pd.DataFrame, horizon: int, delay: int = 0) -> pd.Da
     h-bar label into a longer return, and the last `delay + horizon` rows have no label.
     Non-finite returns, such as a jump from a vanishing price, are missing too.
 
+    With `cash_flows`, the label is the total return instead: the one-bar total returns
+    `prices[k] / prices[k - 1] - 1 + cash_flows[k]` of the rows `k` from `t + delay + 1`
+    through `t + delay + horizon`, compounded. It is missing unless the cash flow of every row
+    from `t + 1` through `t + delay + horizon` is known, so an unknown (`NaN`) cash flow breaks
+    the path as a missing price does. Zero cash flows give the price return exactly.
+
     Args:
         prices: Prices with one row per bar and one column per asset. `NaN` marks a missing price.
         horizon: Number of bars the return spans.
         delay: Bars between the observation and the start of the return.
+        cash_flows: What a long position receives over the bar that ends at each row, as a
+            fraction of the price of the row before; negative when it pays. Rows and columns
+            are matched to `prices`, and a missing row or column is unknown. `None` gives price
+            returns.
 
     Returns:
         A frame shaped like `prices` holding the forward return of each bar.
@@ -26,12 +42,49 @@ def forward_returns(prices: pd.DataFrame, horizon: int, delay: int = 0) -> pd.Da
     span = delay + horizon
     continuous = prices.notna().rolling(span + 1).sum().shift(-span).eq(span + 1)
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
-        returns = prices.shift(-span) / prices.shift(-delay) - 1
+        ratio = prices.shift(-span) / prices.shift(-delay)
+        if cash_flows is None:
+            returns = ratio - 1
+        else:
+            flows = cash_flows.reindex(index=prices.index, columns=prices.columns)
+            continuous &= flows.notna().rolling(span).sum().shift(-span).eq(span)
+            # p[k] / p[k-1] + c[k] = (p[k] / p[k-1]) * (1 + c[k] * p[k-1] / p[k]): the price ratio
+            # over the horizon times the growth from reinvesting each cash flow at its bar's
+            # price. Zero cash flows multiply by exactly 1, so they give the price return exactly.
+            reinvested = 1 + flows * prices.shift(1) / prices
+            returns = ratio * _compound(reinvested, horizon).shift(-(delay + 1)) - 1
     return returns.where(continuous & np.isfinite(returns))
 
 
+def _compound(growth: pd.DataFrame, bars: int) -> pd.DataFrame:
+    """Multiply `bars` consecutive rows of `growth`, in the window that starts at each row.
+
+    Windows that run past the last row are `NaN`. Products over 1, 2, 4, ... rows are combined
+    as in binary exponentiation, so the work grows with `log2(bars)`, not with `bars`.
+    """
+    result: pd.DataFrame | None = None
+    block, size, offset, remaining = growth, 1, 0, bars
+    while remaining:
+        if remaining & 1:
+            part = block.shift(-offset)
+            result = part if result is None else result * part
+            offset += size
+        remaining >>= 1
+        if remaining:
+            block = block * block.shift(-size)
+            size *= 2
+    if result is None:
+        raise ValueError(f"bars must be positive, not {bars}")
+    return result
+
+
 def bar_volatility(
-    prices: pd.DataFrame, span: int = 60, min_bars: int = 20, clip: float | None = 5.0
+    prices: pd.DataFrame,
+    span: int = 60,
+    min_bars: int = 20,
+    clip: float | None = 5.0,
+    *,
+    cash_flows: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Estimate each asset's ex-ante volatility of a one-bar return, at every bar.
 
@@ -58,12 +111,17 @@ def bar_volatility(
         min_bars: Consecutive latest bars whose weight the moving returns must reach.
         clip: Largest size of a return, in multiples of the estimate before it, that enters the
             estimate. `None` uses every return as it is.
+        cash_flows: Cash flows as for [`forward_returns`][alphatonic.forward_returns]. The
+            one-bar returns are then total returns, `prices[k] / prices[k - 1] - 1 +
+            cash_flows[k]`, and a bar whose cash flow is unknown has no return, like a gap.
 
     Returns:
         A frame shaped like `prices` holding the standard deviation of a one-bar return.
     """
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         returns = prices / prices.shift(1) - 1
+    if cash_flows is not None:
+        returns = returns + cash_flows.reindex(index=prices.index, columns=prices.columns)
     returns = returns.where(np.isfinite(returns))
     # An unchanged price says nothing about the scale of a move, so only moves count here.
     moved = (returns.notna() & returns.ne(0)).astype(float)

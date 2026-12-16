@@ -16,6 +16,12 @@ grid. These remain raw returns even when an analysis uses a volatility-scaled ta
 `result.volatility` holds the one-bar volatility estimates when scaling is needed, otherwise `None`.
 Neither is saved by `save()` or included in `to_dict()`.
 
+`result.returns` says what the labels are: `"price"` for price returns, or `"total"` when
+`evaluate` had `cash_flows`. Then `forward_returns` holds total returns, the volatility estimate is
+that of one-bar total returns, and every table below is computed from them (see
+[total returns](../explanation/methodology.md#total-returns)). `returns` is saved and included in
+`to_dict()`, and the tearsheet shows it under "Forward returns".
+
 ## Cross-sectional tables
 
 ### `periods`
@@ -146,6 +152,7 @@ renaming, removing or reinterpreting one increments it.
 | `format_version`, `alphatonic_version` | The layout's version, and the version of alphatonic that wrote the document. |
 | `config` | The configuration, as `EvaluationConfig.model_validate` reads it back. |
 | `start`, `end`, `bar_seconds` | The window `[start, end)`, and the bar spacing (null for irregular grids). |
+| `returns` | `"price"` or `"total"`: whether the labels include cash flows. |
 | `metrics` | `result.metrics()`. |
 | `cross_section` | The tables `summary`, `periods` and `quantiles`. |
 | `time_series` | The tables `assets`, `monthly`, `rolling`, `summary` and `quantiles`, or null. |
@@ -186,7 +193,7 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, which adds `returns`; formats 1 to 5 remain readable and load as price returns, which is what they hold: format 5 adds the `hac_*` columns to the time-series `assets` and `summary` tables, which earlier formats load without, format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`), `bar_seconds` (null for irregular grids) and `returns` (`"price"` or `"total"`). Tables loaded without an `evaluation.json` load as price returns. |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |
@@ -217,7 +224,7 @@ without `family` is counted under its `signal`.
 | `sample`, `holdout_start` | `in_sample` or `holdout`, and the study's holdout boundary at the time. |
 | `start`, `end`, `horizons`, `delay` | The evaluated window `[start, end)` (UTC), horizons and delay in bars. |
 | `assets`, `bar_seconds` | The assets of the price table, and the bar spacing (null if irregular). |
-| `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, including rows outside the evaluation window. It does not store the data. |
+| `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, and of the cash flows when they were given, including rows outside the evaluation window. Without cash flows it is the fingerprint earlier versions wrote. It does not store the data. |
 | `versions` | alphatonic's version and any the caller added. |
 | `context`, `note` | Facts and a note supplied by the caller. |
 | `metrics` | The flat metrics above. |
@@ -255,6 +262,6 @@ comparison is unavailable; consult status before treating counts as transitions.
 decimals and no metric is annualised.
 
 `metrics()` includes finite means and counts as
-`persistence.<scope>.lag<lag>[.q<quantile>].<metric>.<mean|n_valid|n_total>`. Formats 3 to 5 save
+`persistence.<scope>.lag<lag>[.q<quantile>].<metric>.<mean|n_valid|n_total>`. Formats 3 to 6 save
 four persistence tables (`persistence_*.csv.gz` from format 4); formats 1 and 2 remain readable
 without them. The report renders stored tables without recomputing diagnostics.

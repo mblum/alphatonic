@@ -29,7 +29,7 @@ gives each completed trial its own directory.
 
 | File | Contents |
 | --- | --- |
-| `evaluation.json` | The configuration, resolved window, bar spacing and format version. |
+| `evaluation.json` | The configuration, resolved window, bar spacing, format version, and whether the labels were price or total returns. |
 | `ic_by_timestamp.csv.gz` | `periods`: cross-sectional correlations, counts, coverage and status. |
 | `ic_summary.csv.gz` | `summary`: cross-sectional statistics per horizon and method. |
 | `ic_monthly.csv.gz` | `monthly_ic()`: monthly mean and count of cross-sectional IC. |
@@ -69,8 +69,10 @@ their time-series tables have no `cosine` rows. Older configurations with `mode`
 retired setting is ignored and tables are preserved without recomputing missing analyses. Older
 cross-sectional-only directories can therefore have `time_series=None`. Formats 1 and 2 have no
 persistence tables, so they load with `persistence=None`. Formats 1 to 3 wrote plain `.csv` files
-and still load; saving over such a directory replaces them with `.csv.gz` files. Current saves use
-format 5.
+and still load; saving over such a directory replaces them with `.csv.gz` files. Formats 1 to 5
+predate cash flows and load with `returns="price"`, as does a directory without `evaluation.json`.
+Current saves use format 6, which records `returns`; versions of alphatonic before it cannot read
+it.
 
 ## Keep experiments reproducible
 

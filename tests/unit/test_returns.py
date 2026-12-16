@@ -4,7 +4,7 @@ import pytest
 
 from alphatonic.returns import bar_volatility, forward_returns, label_endpoints, scale_by_volatility
 from tests.support.assertions import same_numbers
-from tests.support.oracles import returns, volatility
+from tests.support.oracles import returns, total_returns, volatility
 
 
 @pytest.mark.parametrize("h", [1, 3, 20])
@@ -152,3 +152,140 @@ def test_volatility_overflow_masks():
     tiny = pd.DataFrame([1e-300, 1e300, 2e300])
     assert np.isnan(forward_returns(tiny, 1).iloc[0, 0])
     assert bar_volatility(tiny, 3, 2).isna().all().all()
+
+
+# Total returns. A cash flow at row k is what a long receives over the bar from row k - 1 to row
+# k, as a fraction of the price at row k - 1, so the one-bar total return at row k is
+# p[k] / p[k-1] - 1 + c[k]. The expected labels below are worked out by hand.
+SWINGS = [100.0, 110.0, 99.0, 108.9]  # price returns of +10%, -10% and +10%
+
+
+def _frame(*columns):
+    index = pd.date_range("2024-01-01", periods=len(columns[0]), freq="8h", tz="UTC")
+    return pd.DataFrame(np.column_stack(columns), index=index, columns=list("ab")[: len(columns)])
+
+
+def test_total_returns_compound_funding_received_and_paid():
+    # Row 0's cash flow belongs to a bar before the table, so no label needs it.
+    prices, flows = _frame(SWINGS), _frame([np.nan, 0.01, -0.02, 0.005])
+    one = forward_returns(prices, 1, cash_flows=flows)["a"]
+    # 0.10 + 0.01, -0.10 - 0.02, 0.10 + 0.005
+    assert one.to_numpy() == pytest.approx([0.11, -0.12, 0.105, np.nan], rel=1e-12, nan_ok=True)
+    two = forward_returns(prices, 2, cash_flows=flows)["a"]
+    # 1.11 * 0.88 = 0.9768 and 0.88 * 1.105 = 0.9724
+    assert two.to_numpy() == pytest.approx([-0.0232, -0.0276, np.nan, np.nan], nan_ok=True)
+    three = forward_returns(prices, 3, cash_flows=flows)["a"]
+    # 0.9768 * 1.105 = 1.079364
+    assert three.iloc[0] == pytest.approx(0.079364, rel=1e-12)
+    assert three.iloc[1:].isna().all()
+
+
+def test_total_returns_add_a_dividend_back_on_its_ex_date():
+    # The price falls 1% on the ex-date of a dividend of 1.53, which is 3% of the previous 51.
+    prices = _frame([50.0, 51.0, 50.49, 51.4998])
+    flows = _frame([0.0, 0.0, 1.53 / 51, 0.0])
+    one = forward_returns(prices, 1, cash_flows=flows)["a"]
+    # 2%, then -1% + 3% = 2%, then 2%: the holder's wealth grows 2% a bar.
+    assert one.iloc[:3].to_numpy() == pytest.approx([0.02, 0.02, 0.02], rel=1e-12)
+    assert forward_returns(prices, 2, cash_flows=flows)["a"].iloc[0] == pytest.approx(0.0404)
+    assert forward_returns(prices, 3, cash_flows=flows)["a"].iloc[0] == pytest.approx(0.061208)
+    # The price return alone sees the ex-date drop: 50.49 / 50 - 1.
+    assert forward_returns(prices, 2)["a"].iloc[0] == pytest.approx(0.0098)
+
+
+def test_total_returns_after_a_delay_start_later_and_need_the_delay_bars_cash_flows():
+    prices, flows = _frame(SWINGS), _frame([0.0, 0.01, -0.02, 0.005])
+    delayed = forward_returns(prices, 1, delay=1, cash_flows=flows)["a"]
+    assert delayed.to_numpy() == pytest.approx([-0.12, 0.105, np.nan, np.nan], nan_ok=True)
+    # Row 0's label is the return of the bar ending at row 2, but its path crosses row 1 too.
+    unknown = _frame([0.0, np.nan, -0.02, 0.005])
+    delayed = forward_returns(prices, 1, delay=1, cash_flows=unknown)["a"]
+    assert delayed.to_numpy() == pytest.approx([np.nan, 0.105, np.nan, np.nan], nan_ok=True)
+
+
+@pytest.mark.parametrize(
+    ("horizon", "delay", "missing"),
+    # An unknown cash flow at row 3 removes the labels whose path crosses the bar from row 2 to
+    # row 3: those of rows 3 - delay - horizon through 2.
+    [(1, 0, [2]), (2, 0, [1, 2]), (1, 2, [0, 1, 2]), (2, 1, [0, 1, 2])],
+)
+def test_unknown_cash_flow_breaks_every_path_across_its_bar(horizon, delay, missing):
+    prices = _frame([100.0, 101, 102, 103, 104, 105, 106, 107])
+    flows = _frame([0.0, 0.001, -0.001, np.nan, 0.002, 0, -0.003, 0.001])
+    labels = forward_returns(prices, horizon, delay, cash_flows=flows)["a"]
+    ends = range(len(prices) - horizon - delay)
+    assert [t for t in ends if np.isnan(labels.iloc[t])] == missing
+    same_numbers(
+        labels.to_frame(), total_returns(prices.to_numpy(), flows.to_numpy(), horizon, delay)
+    )
+
+
+def test_total_returns_follow_price_gaps_and_ignore_cash_flows_on_unpriced_rows():
+    prices = _frame([100.0, 101, np.nan, 103, 104, 105])
+    flows = _frame([0.0, 0.001, 0.5, -0.002, 0.001, 0.0])
+    labels = forward_returns(prices, 2, cash_flows=flows)["a"]
+    # Every path from rows 0 to 2 crosses the missing price; row 3's path is 103, 104, 105.
+    assert labels.iloc[:3].isna().all()
+    assert labels.iloc[3] == pytest.approx((104 / 103 + 0.001) * (105 / 104) - 1, rel=1e-12)
+
+
+@pytest.mark.parametrize("horizon", [1, 3, 20, 37])
+@pytest.mark.parametrize("delay", [0, 2])
+def test_total_returns_match_the_oracle_with_gaps_and_unknown_cash_flows(horizon, delay):
+    rng = np.random.default_rng(11)
+    prices = 100 * np.cumprod(1 + rng.normal(0, 0.02, (120, 3)), axis=0)
+    flows = rng.normal(0, 0.002, (120, 3))
+    prices[[30, 31, 90], [0, 0, 2]] = np.nan
+    flows[[10, 60, 61], [1, 1, 2]] = np.nan
+    index = pd.date_range("2024-01-01", periods=120, freq="h", tz="UTC")
+    actual = forward_returns(
+        pd.DataFrame(prices, index=index),
+        horizon,
+        delay,
+        cash_flows=pd.DataFrame(flows, index=index),
+    )
+    same_numbers(actual, total_returns(prices, flows, horizon, delay))
+
+
+def test_zero_cash_flows_give_the_price_return_bit_for_bit():
+    rng = np.random.default_rng(12)
+    prices = pd.DataFrame(100 * np.cumprod(1 + rng.normal(0, 0.02, (80, 4)), axis=0))
+    prices.iloc[20:23, 1] = np.nan
+    zero = prices * 0 + 0.0
+    zero.iloc[20:23, 1] = 0.0  # a known zero on a row without a price changes nothing either
+    for horizon in (1, 5, 24):
+        for delay in (0, 3):
+            expected = forward_returns(prices, horizon, delay)
+            actual = forward_returns(prices, horizon, delay, cash_flows=zero)
+            assert actual.equals(expected)
+    assert bar_volatility(prices, 9, 3, cash_flows=zero).equals(bar_volatility(prices, 9, 3))
+
+
+def test_cash_flows_missing_rows_or_columns_are_unknown():
+    prices = _frame(SWINGS, SWINGS)
+    flows = _frame([0.0, 0.01, -0.02, 0.005]).drop(index=prices.index[2])  # no column b
+    labels = forward_returns(prices, 1, cash_flows=flows)
+    # Row 2's cash flow is unknown, so only the label across the bar ending there is missing.
+    assert labels["a"].to_numpy() == pytest.approx([0.11, np.nan, 0.105, np.nan], nan_ok=True)
+    assert labels["b"].isna().all()
+
+
+def test_volatility_of_total_returns_follows_the_oracle_and_ignores_a_dividend_drop():
+    rng = np.random.default_rng(13)
+    moves = rng.normal(0, 0.01, 200)
+    moves[100] = -0.055  # the ex-date: the price drops by about the dividend
+    prices = 100 * np.cumprod(1 + moves)
+    flows = np.zeros(200)
+    flows[100] = 0.06  # a dividend of 6% of the previous price
+    flows[150] = np.nan  # unknown: no return on that bar, as with a gap
+    total = bar_volatility(pd.DataFrame(prices), cash_flows=pd.DataFrame(flows))[0].to_numpy()
+    expected = volatility(prices, 60, 20, flows=flows)
+    assert total == pytest.approx(expected, rel=1e-9, nan_ok=True)
+    price = bar_volatility(pd.DataFrame(prices))[0].to_numpy()
+    assert np.array_equal(price[:100], total[:100], equal_nan=True)  # zero cash flows so far
+    # The price-return estimate counts the 5.5% drop, about six standard deviations (it enters
+    # limited to five), and rises by a third; the total return of that bar is only 0.5%.
+    assert price[100] > 1.3 * total[100]
+    assert total[100] < total[99]
+    # The bar with an unknown cash flow adds no return: the estimate carries over it.
+    assert total[150] == total[149]

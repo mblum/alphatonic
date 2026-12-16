@@ -38,21 +38,45 @@ def returns(prices, horizon, delay=0):
     return result
 
 
-def volatility(prices, span, min_bars, clip=5.0):
+def total_returns(prices, flows, horizon, delay=0):
+    """Compound one-bar total returns `p[k] / p[k-1] - 1 + c[k]` over each label's bars.
+
+    The label of row `t` multiplies the gross total returns of rows `t + delay + 1` through
+    `t + delay + horizon`. It needs a price on every row from `t` through `t + delay + horizon`
+    and a known cash flow on every row from `t + 1` through `t + delay + horizon`.
+    """
+    result = np.full(prices.shape, np.nan)
+    for t in range(len(prices) - horizon - delay):
+        for j in range(prices.shape[1]):
+            path = range(t, t + delay + horizon + 1)
+            if not all(np.isfinite(prices[k, j]) for k in path):
+                continue
+            if not all(np.isfinite(flows[k, j]) for k in path if k > t):
+                continue
+            growth = 1.0
+            for k in range(t + delay + 1, t + delay + horizon + 1):
+                growth *= 1 + (prices[k, j] / prices[k - 1, j] - 1 + flows[k, j])
+            result[t, j] = growth - 1
+    return result
+
+
+def volatility(prices, span, min_bars, clip=5.0, flows=None):
     """One asset's exponentially weighted standard deviation of one-bar returns, row by row.
 
     A return `k` rows back has weight `decay ** k`. The estimate is missing unless the returns
     that moved weigh at least as much as `min_bars` consecutive latest bars would. With `clip`,
     the estimate is computed once from the returns as they are; each return is then limited to
     `clip` times that first estimate of the row before (when there is one) and the estimate is
-    computed again.
+    computed again. With `flows`, a one-bar return is the total return `p[i] / p[i-1] - 1 +
+    flows[i]`, missing where the flow is.
     """
     decay = 1 - 2 / (span + 1)
     needed = fsum(decay**k for k in range(min_bars))
     rows = range(len(prices))
+    flows = [0.0] * len(prices) if flows is None else flows
     raw = [
-        prices[i] / prices[i - 1] - 1
-        if i and np.isfinite(prices[i]) and np.isfinite(prices[i - 1])
+        prices[i] / prices[i - 1] - 1 + flows[i]
+        if i and np.isfinite(prices[i]) and np.isfinite(prices[i - 1]) and np.isfinite(flows[i])
         else np.nan
         for i in rows
     ]
