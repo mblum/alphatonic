@@ -85,8 +85,8 @@ explains the rule.
   values within 1e-12 of zero are reported as zero so rounding error cannot decide whether a period
   counts as positive.
 - **Wider intervals than an independence-based estimate** can result from positive temporal dependence.
-  The Newey–West standard error accounts for this; see
-  [dependence and uncertainty](../explanation/inference.md#cross-sectional-mean-neweywest).
+  The cross-sectional t-test accounts for this; see
+  [dependence and uncertainty](../explanation/inference.md#cross-sectional-mean).
 - **A suspiciously high IC** warrants a timing and data check. Run the truncation check in
   [prepare factor and prices](prepare-inputs.md#check-a-factor-for-look-ahead), and confirm
   `delay` matches when the score is really known.

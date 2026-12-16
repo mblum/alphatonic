@@ -18,7 +18,6 @@ HOUR = 3_600 * 10**9
             ("min_assets", 2),
             ("delay", -1),
             ("quantiles", 1),
-            ("hac_lags", -1),
             ("target", "bad"),
             ("vol_span", 1),
             ("vol_min_bars", 1),
@@ -58,6 +57,14 @@ def test_options_forbid_extra_and_mutation(model):
     key = next(iter(model.model_fields))
     with pytest.raises(ValidationError):
         setattr(value, key, getattr(value, key))
+
+
+@pytest.mark.parametrize("value", [None, 0, 4])
+def test_removed_newey_west_lags_explain_the_change(value):
+    with pytest.raises(ValidationError, match="hac_lags has been removed.*EWC"):
+        EvaluationConfig(hac_lags=value)
+    with pytest.raises(ValidationError, match="hac_lags has been removed"):
+        EvaluationConfig.model_validate({"horizons": [1], "hac_lags": value})
 
 
 @pytest.mark.parametrize("duration", ["0D", "-1h", "NaT", "1ME", "bad"])

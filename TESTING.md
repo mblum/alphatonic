@@ -13,7 +13,7 @@ then the stored records, then the interfaces.
 | Correct numbers | Hand-calculated examples and independent scalar oracles for correlations, ranks, buckets, summaries and uncertainty. |
 | Correct time boundaries | Exact bar-based horizons and delays; half-open evaluation windows; no label ending outside a window; volatility using only information available at the score timestamp. |
 | Honest missingness | An undefined estimate is `NaN` with a status, never zero. A genuine zero stays distinguishable. |
-| Dependence-aware uncertainty | Formula checks and calibration experiments for Newey–West, equal-weighted cosine (EWC) and the paired circular block bootstrap. |
+| Dependence-aware uncertainty | Formula checks and calibration experiments for the equal-weighted cosine (EWC) t-tests, with overlapping labels and persistent scores, and the paired circular block bootstrap. |
 | Reproducible results | Seeded local generators; the same options give the same numbers. |
 | Durable research records | Readable historical formats, faithful exports and reloads, preserved trial counts, enforced holdout boundaries, visible unreadable records. |
 | Working interfaces | Public imports, packaged report resources, the CLI, the HTTP server and the documented examples. |

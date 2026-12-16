@@ -116,7 +116,7 @@ def test_board_overview_views_horizon_search_and_escaping(panel, config, tmp_pat
         parameters={"length": 20, "scale": "atr"},
         note="neighbour <b>",
     )
-    overview = ["Rank IC", "z", "p × trials", "Rank IC", "p × trials", "Cosine", "p × trials"]
+    overview = ["Rank IC", "t", "p × trials", "Rank IC", "p × trials", "Cosine", "p × trials"]
 
     page = render_board(study)
     parsed = Board(page)
@@ -136,7 +136,7 @@ def test_board_overview_views_horizon_search_and_escaping(panel, config, tmp_pat
     # A data column the list is sorted by is still shown, so the order is never unexplained.
     assert "Assets ▲" in Board(render_board(study, sort="assets", order="asc")).headings
     # A column the list is sorted by joins the overview, so the order is never unexplained.
-    assert Board(render_board(study, sort="cs_p")).headings[:4] == ["Signal", "Rank IC", "z", "p ▲"]
+    assert Board(render_board(study, sort="cs_p")).headings[:4] == ["Signal", "Rank IC", "t", "p ▲"]
 
     later = render_board(study, horizon=3)
     assert Board(later).trials == 1 and "1 more was not evaluated at this horizon" in later
@@ -160,7 +160,7 @@ def test_board_filters_by_bar_length_and_offers_it_only_when_lengths_differ(
     assert page.index(">1h bars</option>") < page.index(">1d bars</option>")
     # Rows say their bar length while both are listed, and stop once the filter leaves one.
     assert 'title="Length of a bar">1h<' in page and 'title="Length of a bar">1d<' in page
-    hourly = render_board(study, bar="1h", sort="cs_z")
+    hourly = render_board(study, bar="1h", sort="cs_t")
     assert Board(hourly).trials == 1 and "Length of a bar" not in hourly
     assert "1 trial with 1h bars" in hourly and "bar=1h" in hourly
     unknown = render_board(study, bar="7min")
@@ -183,5 +183,5 @@ def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
     # The fixture turns the bootstrap off, so the time-series intervals are undefined, not zero.
     assert trial["ts_ci_lower"] is None and cells[6] == cells[11] == "–"
     assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
-    assert 'title="Newey–West 95% interval of the rank IC"' in page
+    assert 'title="95% interval of the rank IC, from its t-test"' in page
     assert "Signal" in render_board(study, sort="cs_ci")

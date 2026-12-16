@@ -6,6 +6,34 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The cross-sectional mean IC is now tested with the equal-weighted cosine (EWC) t-test that
+  the time-series analysis uses, instead of a Newey–West standard error with a normal reference,
+  so its p-values and 95% intervals change.** With persistent scores and overlapping labels the
+  former test rejected a true null too often: in the calibration, 9% at a 5-bar horizon and 11.5%
+  at 20 bars instead of 5%, with 500 bars and scores of persistence 0.95. The new test rejects
+  about 5% there. Slow signals at long horizons get wider intervals and larger p-values; at one
+  bar, results change little. The summary has `hac_dof`, the test's degrees of freedom, and
+  `hac_t` in place of `hac_lags` and `hac_z`, and the interval uses the quantile of Student's t.
+  With few bars per horizon (250 ICs at a 20-bar horizon leave 6 degrees of freedom) the test has
+  little power and is only a rough guide.
+- `summarize_ic` takes the horizon as a keyword, `summarize_ic(series, horizon=5)`, and returns
+  the EWC t-test. A second positional argument, the former number of lags, is refused.
+- The list of trials, `Study.board` and `alphatonic list` show `cs_t`, the t-statistic of the
+  cross-sectional rank IC, in place of `cs_z`. Trials recorded before this change have no `cs_t`,
+  and their `cs_p` and interval still come from the Newey–West test; evaluate them again to
+  compare them with new trials.
+- Evaluations are saved in format 6, and `Evaluation.to_dict()` and `Study.to_dict()` documents have
+  `format_version` 2. Evaluations saved in formats 1 to 5 load with the summary they were saved
+  with.
+
+### Removed
+
+- The `hac_lags` option. The number of terms of the EWC test follows from the horizon and the
+  number of bars; passing `hac_lags` raises an error that says so. Saved evaluations that have it
+  still load.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed

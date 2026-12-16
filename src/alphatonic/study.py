@@ -67,7 +67,7 @@ BOARD_COLUMNS: Final = (
     "bar",
     "horizon",
     "cs_ic",
-    "cs_z",
+    "cs_t",
     "cs_p",
     "adjusted_p",
     "ts_ic",
@@ -90,7 +90,7 @@ DESCENDING: Final = frozenset(
         "created_at",
         "assets",
         "cs_ic",
-        "cs_z",
+        "cs_t",
         "ts_ic",
         "ts_t",
         "ts_cosine",
@@ -103,7 +103,7 @@ DESCENDING: Final = frozenset(
 
 _STATISTICS: Final = {
     "cs_ic": "cs.h{horizon}.spearman.mean",
-    "cs_z": "cs.h{horizon}.spearman.hac_z",
+    "cs_t": "cs.h{horizon}.spearman.hac_t",
     "cs_p": "cs.h{horizon}.spearman.hac_p_value",
     "ts_ic": "ts.h{horizon}.spearman.mean",
     "ts_t": "ts.h{horizon}.spearman.hac_t",

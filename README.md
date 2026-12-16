@@ -9,8 +9,8 @@ prices in pandas DataFrames to produce information coefficients, uncertainty est
 With alphatonic you can:
 
 - Measure cross-sectional and time-series information coefficients, including single-asset signals.
-- Estimate uncertainty with Newey–West and equal-weighted cosine standard errors and a block
-  bootstrap.
+- Estimate uncertainty with equal-weighted cosine t-tests that allow for overlapping labels and
+  persistent scores, and a block bootstrap.
 - Assess how costly a signal would be to trade, using rank-persistence and bucket-turnover
   statistics.
 - Render an offline HTML tearsheet, and browse your trials with `alphatonic serve`.

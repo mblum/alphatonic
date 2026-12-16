@@ -176,8 +176,10 @@ def kendall_rows(x, y):
     return out
 
 
-def _hac_z(series, horizon):
-    return summarize_ic(pd.Series(series), max(horizon - 1, 4)).get("hac_z", np.nan)
+def _hac_test(series, horizon):
+    """The cross-sectional t-statistic of a mean IC and its two-sided p-value."""
+    result = summarize_ic(pd.Series(series), horizon=horizon)
+    return result.get("hac_t", np.nan), result.get("hac_p_value", np.nan)
 
 
 def kendall_against_spearman():
@@ -197,17 +199,17 @@ def kendall_against_spearman():
                     "spearman": np.nanmean(s),
                     "kendall": np.nanmean(k),
                     "correlation": np.corrcoef(s[ok], k[ok])[0, 1],
-                    "z spearman": _hac_z(s, h),
-                    "z kendall": _hac_z(k, h),
+                    "t spearman": _hac_test(s, h)[0],
+                    "t kendall": _hac_test(k, h)[0],
                 }
             )
     disagree = 0
     for seed in range(200):
         factor, prices = synthetic_market(n_assets=10, n_bars=500, ic=0.0, seed=seed)
         labels = (prices.shift(-1) / prices - 1).to_numpy()
-        zs = _hac_z(row_correlations(factor.to_numpy(), labels, "spearman"), 1)
-        zk = _hac_z(kendall_rows(factor.to_numpy(), labels), 1)
-        disagree += (abs(zs) > 1.96) != (abs(zk) > 1.96)
+        ps = _hac_test(row_correlations(factor.to_numpy(), labels, "spearman"), 1)[1]
+        pk = _hac_test(kendall_rows(factor.to_numpy(), labels), 1)[1]
+        disagree += (ps < 0.05) != (pk < 0.05)
     return pd.DataFrame(rows).round(4), disagree
 
 
@@ -234,7 +236,7 @@ def cross_sectional_cosine():
             # A constant score has no rank IC at any timestamp: the mean is NaN.
             "spearman": pd.Series(row_correlations(scores, labels, "spearman")).mean(),
             "cosine": np.nanmean(cos),
-            "z cosine": _hac_z(cos, 1),
+            "t cosine": _hac_test(cos, 1)[0],
         }
     return pd.DataFrame(rows).T.round(4)
 

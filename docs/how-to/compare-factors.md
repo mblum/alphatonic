@@ -32,7 +32,7 @@ for window in (1, 5, 10, 20, 60):
     rows[window] = result.metrics()
 
 board = pd.DataFrame(rows).T[
-    ["cs.h5.spearman.mean", "cs.h5.spearman.hac_z", "cs.h5.spearman.n_periods"]
+    ["cs.h5.spearman.mean", "cs.h5.spearman.hac_t", "cs.h5.spearman.n_periods"]
 ]
 print(board.sort_values("cs.h5.spearman.mean", ascending=False).round(4))
 ```

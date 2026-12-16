@@ -1,4 +1,4 @@
-from math import atan, pi
+from math import atan, pi, sqrt, tan
 
 import numpy as np
 import pandas as pd
@@ -8,7 +8,7 @@ from scipy.stats import t
 
 from alphatonic import stats
 from tests.support.assertions import same_numbers
-from tests.support.oracles import correlation, ewc, hac, ranks
+from tests.support.oracles import correlation, ewc, ewc_mean_test, ranks
 from tests.support.strategies import paired_vectors
 
 
@@ -110,21 +110,66 @@ def test_buckets_paired_ranks_counts_and_empty_means(q):
     assert stats.quantile_rows(pd.Series([1, 1, 1]), pd.Series([2, 3, 4]), q) == []
 
 
-@pytest.mark.parametrize("values", [[], [0.2], [0.2, 0.2], [1, -1], [1, np.nan, -0.3, 0.2, 0.5, 0]])
-@pytest.mark.parametrize("lags", [0, 1, 3, 8])
-def test_summary_counts_omissions_and_direct_hac(values, lags):
-    result = stats.summarize_ic(pd.Series(values, dtype=float), lags)
+@pytest.mark.parametrize(
+    "values",
+    [
+        [],
+        [0.2],
+        [0.2, 0.2],
+        [1, -1],
+        [1, np.nan, -0.3, 0.2, 0.5, 0],
+        [np.nan, np.nan, 0.4, -0.1, np.nan, 0.3, 0.2, -0.2, 0.6, 0.1, np.nan, np.nan],
+    ],
+)
+@pytest.mark.parametrize("horizon", [1, 2, 3])
+def test_summary_counts_omissions_and_direct_ewc_test(values, horizon):
+    result = stats.summarize_ic(pd.Series(values, dtype=float), horizon=horizon)
     valid = np.array(values)[np.isfinite(values)]
-    assert result["n_periods"] == len(valid)
+    dof, se, t_statistic = ewc_mean_test(np.array(values, dtype=float), horizon)
+    assert result["n_periods"] == len(valid) and result["hac_dof"] == dof
     if not len(valid):
-        assert set(result) == {"n_periods", "hac_lags"}
+        assert set(result) == {"n_periods", "hac_dof"}
         return
     assert result["mean"] == pytest.approx(valid.mean())
     assert result["positive_fraction"] == pytest.approx((valid > 0).mean())
-    if len(valid) > lags + 1 and np.std(valid) > 1e-12:
-        assert result["hac_se"] == pytest.approx(hac(values, lags))
+    if dof >= 1 and len(valid) > 1 and np.std(valid) > 1e-12:
+        assert result["hac_se"] == pytest.approx(se, rel=1e-12)
+        assert result["hac_t"] == pytest.approx(t_statistic, rel=1e-12)
+        assert result["hac_p_value"] == pytest.approx(2 * t.sf(abs(t_statistic), dof), rel=1e-10)
+        width = t.ppf(0.975, dof) * se
+        assert result["ci95_lower"] == pytest.approx(valid.mean() - width, rel=1e-10)
+        assert result["ci95_upper"] == pytest.approx(valid.mean() + width, rel=1e-10)
     else:
-        assert "hac_se" not in result
+        assert "hac_se" not in result and "hac_p_value" not in result
+
+
+def test_summary_keeps_inner_gaps_in_place_and_ignores_the_ends():
+    # Twelve rows from the first to the last IC, so 2 terms at horizon 3 (12 // 6 = 2 caps
+    # floor(0.4 * 12 ** (2 / 3)) = 2); the leading and trailing gaps are not rows of the test.
+    inner = [0.1, np.nan, 0.3, -0.2, 0.05, np.nan, np.nan, 0.4, -0.1, 0.2, 0.0, 0.25]
+    padded = [np.nan] * 4 + inner + [np.nan] * 7
+    trimmed = stats.summarize_ic(pd.Series(inner), horizon=3)
+    assert trimmed["hac_dof"] == 2
+    assert stats.summarize_ic(pd.Series(padded), horizon=3) == trimmed
+    closed = stats.summarize_ic(pd.Series([v for v in inner if np.isfinite(v)]), horizon=3)
+    assert closed["hac_se"] != pytest.approx(trimmed["hac_se"])
+
+
+@pytest.mark.parametrize("horizon", [0, -1, 1.5, True, "2"])
+def test_summary_refuses_a_horizon_that_is_not_a_positive_integer(horizon):
+    with pytest.raises(ValueError, match="horizon must be a positive integer"):
+        stats.summarize_ic(pd.Series([0.1, 0.2, 0.3]), horizon=horizon)
+
+
+@pytest.mark.parametrize("dof", [1, 2, 3, 6, 25, 63, 1000])
+@pytest.mark.parametrize("probability", [0.975, 0.995, 0.6])
+def test_student_t_quantile_inverts_the_distribution(dof, probability):
+    # One and two degrees of freedom have closed forms, more accurate than older SciPy releases.
+    expected = {
+        1: tan(pi * (probability - 0.5)),
+        2: (2 * probability - 1) / sqrt(2 * probability * (1 - probability)),
+    }.get(dof, t.ppf(probability, dof))
+    assert stats.t_quantile(dof, probability) == pytest.approx(expected, rel=1e-12)
 
 
 @pytest.mark.parametrize("n", [3, 8, 31, 256, 257])

@@ -27,7 +27,7 @@ def test_roundtrip_every_table_metadata_and_deterministic_gzip(result, tmp_path)
     json.dumps(loaded.to_dict(), allow_nan=False)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_immutable_historical_evaluations_readable(version):
     result = Evaluation.load(DATA / f"v{version}")
     assert result.periods.n_pairs.tolist() == [3, 0]
@@ -36,6 +36,27 @@ def test_immutable_historical_evaluations_readable(version):
     assert result.time_series is None and result.persistence is None
     if version == 1:
         assert result.config.target == result.config.time_series.target == "return"
+
+
+def test_format_5_newey_west_lags_are_dropped_and_its_summary_kept():
+    result = Evaluation.load(DATA / "v5-newey-west")
+    assert "hac_lags" not in result.config.model_dump()
+    assert result.summary.hac_lags.tolist() == [3, 3]
+    assert {"hac_z", "hac_se"} <= set(result.summary.columns)
+    assert result.periods.n_pairs.tolist() == [3, 0]
+
+
+def test_format_6_summary_has_the_t_test_columns(tmp_path):
+    result = Evaluation.load(DATA / "v6")
+    assert result.summary.hac_dof.tolist() == [0, 0]
+    assert result.summary.hac_t.isna().all() and "hac_z" not in result.summary.columns
+    metadata = json.loads((DATA / "v6" / "evaluation.json").read_text())
+    metadata["config"]["hac_lags"] = 3
+    for name in ["ic_by_timestamp.csv.gz", "ic_summary.csv.gz"]:
+        (tmp_path / name).write_bytes((DATA / "v6" / name).read_bytes())
+    (tmp_path / "evaluation.json").write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="hac_lags has been removed"):
+        Evaluation.load(tmp_path)
 
 
 def test_metadata_errors_missing_tables_fallback_and_compressed_preference(result, tmp_path):

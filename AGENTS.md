@@ -7,7 +7,7 @@ quality gates and commands) is in [TESTING.md](TESTING.md), which is authoritati
 
 alphatonic is a Python library (with an `alphatonic` command) that evaluates predictive signals
 (alpha factors). From scores and prices it computes cross-sectional and time-series information
-coefficients (IC), with uncertainty that accounts for dependence (Newey–West, block bootstrap).
+coefficients (IC), with uncertainty that accounts for dependence (EWC t-tests, block bootstrap).
 It can render an offline HTML tearsheet and keep the trials of a research question in a `Study`.
 Users rely on its numbers, so getting the statistics right matters more than anything else.
 
