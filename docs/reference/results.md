@@ -7,14 +7,19 @@ Missing statistics are `NaN` in tables, blank in CSV files and omitted from `met
 never replaced by zero. Summary and time-series tables have a `method` column: `spearman`,
 `pearson`, or (time series only) `cosine`. The cross-sectional `periods` table stores `spearman` and
 `pearson` as separate columns. Correlations are taken against each analysis's target: the forward
-return, or the vol-scaled forward return (see [targets and scaling](../explanation/targets-and-scaling.md#volatility-scaled-targets)).
+return, the vol-scaled forward return (see [targets and scaling](../explanation/targets-and-scaling.md#volatility-scaled-targets)),
+or the residual return or its vol-scaled version (see [residual targets](../explanation/targets-and-scaling.md#residual-targets)).
 
 ## In-memory labels
 
 `result.forward_returns` maps each horizon to a DataFrame of raw forward returns on the evaluation
-grid. These remain raw returns even when an analysis uses a volatility-scaled target.
-`result.volatility` holds the one-bar volatility estimates when scaling is needed, otherwise `None`.
-Neither is saved by `save()` or included in `to_dict()`.
+grid. These remain raw returns even when an analysis uses a volatility-scaled or residual target.
+`result.volatility` holds the one-bar volatility estimates when a target is `vol_scaled`, otherwise
+`None`. With a residual target, `result.beta` holds each asset's ex-ante beta to the benchmark, and
+`result.residual_volatility` the volatility of its one-bar residual when a target is
+`residual_vol_scaled`; both are `None` otherwise. None of these is saved by `save()` or included in
+`to_dict()`. `result.benchmark` is the name of the benchmark Series (`None` without a benchmark or
+for an unnamed one); it is saved.
 
 ## Cross-sectional tables
 
@@ -52,7 +57,8 @@ One row per horizon (ascending) and method; every statistic that cannot be compu
 
 Per valid timestamp and horizon: `quantile` (1 is the lowest score bucket), `mean_return` of the
 bucket (`NaN` if empty) and `n_pairs`. `mean_return` averages the cross-sectional target, so it is a
-vol-scaled return when `target="vol_scaled"`. The buckets are retrospective.
+vol-scaled return when `target="vol_scaled"` and a residual return when `target="residual"`. The
+buckets are retrospective.
 
 ## Time-series tables
 
@@ -146,13 +152,14 @@ renaming, removing or reinterpreting one increments it.
 | `format_version`, `alphatonic_version` | The layout's version, and the version of alphatonic that wrote the document. |
 | `config` | The configuration, as `EvaluationConfig.model_validate` reads it back. |
 | `start`, `end`, `bar_seconds` | The window `[start, end)`, and the bar spacing (null for irregular grids). |
+| `benchmark` | The benchmark's name for residual targets, or null. |
 | `metrics` | `result.metrics()`. |
 | `cross_section` | The tables `summary`, `periods` and `quantiles`. |
 | `time_series` | The tables `assets`, `monthly`, `rolling`, `summary` and `quantiles`, or null. |
 | `persistence` | The tables `periods`, `quantiles`, `assets` and `summary`, or null. |
 
-Nothing is recomputed, so the document holds what the tearsheet draws. Forward returns and
-volatilities are left out, as by `save`. The `rolling` table dominates its size, which grows with
+Nothing is recomputed, so the document holds what the tearsheet draws. Forward returns,
+volatilities and betas are left out, as by `save`. The `rolling` table dominates its size, which grows with
 assets, horizons and rolling windows: 30 assets, three horizons and 1,500 daily windows make about
 120 MB of JSON.
 
@@ -186,7 +193,7 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, which adds the residual targets: the configuration's `beta_span` and `beta_min_bars`, and `benchmark`; formats 1 to 5 remain readable and load with the default beta options, which their targets never used: format 5 adds the `hac_*` columns to the time-series `assets` and `summary` tables, which earlier formats load without, format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`), `bar_seconds` (null for irregular grids) and `benchmark`, the benchmark's name (null without one). |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |
@@ -217,7 +224,7 @@ without `family` is counted under its `signal`.
 | `sample`, `holdout_start` | `in_sample` or `holdout`, and the study's holdout boundary at the time. |
 | `start`, `end`, `horizons`, `delay` | The evaluated window `[start, end)` (UTC), horizons and delay in bars. |
 | `assets`, `bar_seconds` | The assets of the price table, and the bar spacing (null if irregular). |
-| `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, including rows outside the evaluation window. It does not store the data. |
+| `data_fingerprint` | SHA-256 fingerprint of the factor and price objects supplied to `Study.evaluate`, and of the benchmark when one is given, including rows outside the evaluation window. It does not store the data. Without a benchmark it is the fingerprint earlier versions recorded for the same data. |
 | `versions` | alphatonic's version and any the caller added. |
 | `context`, `note` | Facts and a note supplied by the caller. |
 | `metrics` | The flat metrics above. |

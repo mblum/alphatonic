@@ -64,6 +64,17 @@ where the estimate is missing. Raise `vol_span`, lower `vol_min_bars`, or use th
 [when there is no estimate](../explanation/targets-and-scaling.md#when-there-is-no-estimate)
 explains the rule.
 
+The residual targets need a beta as well. An asset has one once it and the benchmark have both
+moved on about `beta_min_bars` bars (40 by default), and `residual_vol_scaled` needs `vol_min_bars`
+residuals after that, so pass about 60 bars of prices and benchmark before `start`. A gap in the
+benchmark's prices removes every residual label whose path crosses it, for all assets at once.
+`result.beta` shows where the beta is missing. If the benchmark is also one of the assets, its
+residual is exactly zero: that asset reports `constant_returns` and `zero_returns` under `residual`
+and `insufficient_pairs` under `residual_vol_scaled`. In the cross-section it ranks with a residual
+of zero, or has no target under `residual_vol_scaled`. See
+[the benchmark among the
+assets](../explanation/targets-and-scaling.md#the-benchmark-among-the-assets).
+
 ## Missing ratios and intervals
 
 - **ICIR** is undefined for a constant IC series. HAC inference also needs more observations

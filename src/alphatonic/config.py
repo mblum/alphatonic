@@ -8,9 +8,14 @@ from typing import Annotated, Any, Literal, Self
 import pandas as pd
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
-Target = Literal["return", "vol_scaled"]
-"""What scores are correlated with: the forward return, or the forward return divided by the
-asset's ex-ante volatility over the horizon."""
+Target = Literal["return", "vol_scaled", "residual", "residual_vol_scaled"]
+"""What scores are correlated with: the forward return; the forward return divided by the
+asset's ex-ante volatility over the horizon; the residual return, which is the forward return
+minus the asset's ex-ante beta times the benchmark's forward return over the same bars; or the
+residual return divided by the ex-ante volatility of the asset's residual over the horizon."""
+
+RESIDUAL_TARGETS = ("residual", "residual_vol_scaled")
+"""Targets that remove the benchmark's part of the return, and so need a benchmark."""
 
 METHODS = ("spearman", "pearson")
 """Correlation methods of the cross-sectional evaluation."""
@@ -92,7 +97,9 @@ class TimeSeriesOptions(BaseModel):
     target: Target = "vol_scaled"
     """Label of the time-series IC: `vol_scaled` divides each forward return by the asset's
     ex-ante volatility over the horizon, so periods count by risk rather than by size; `return`
-    uses the forward return as it is."""
+    uses the forward return as it is. `residual` and `residual_vol_scaled` do the same with the
+    residual return, which removes the benchmark's part of the move, so that a signal that only
+    times the benchmark gets no credit; they need the `benchmark` argument of `evaluate`."""
 
     min_pairs: int = Field(default=100, ge=3)
     """Finite score/return pairs a window needs before an asset's IC is computed."""
@@ -199,10 +206,22 @@ class ReportOptions(BaseModel):
 
 
 class EvaluationConfig(BaseModel):
-    """What to evaluate: horizons, eligibility rules and the evaluation window.
+    """What to evaluate: horizons, targets, eligibility rules and the evaluation window.
 
     Every field has a default, so `EvaluationConfig()` is a valid configuration. The object is
     immutable; use `model_copy(update=...)` to derive a variant.
+
+    The targets are options, the benchmark is data: a `residual` or `residual_vol_scaled`
+    target, in `target` or `time_series.target`, needs the benchmark's prices, passed to
+    [`evaluate`][alphatonic.evaluate] as `benchmark`.
+
+    Examples:
+        ```python
+        from alphatonic import EvaluationConfig
+
+        config = EvaluationConfig(horizons=[1, 5], time_series={"target": "residual"})
+        print(config.time_series.target, config.beta_span)  # residual 120
+        ```
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -225,8 +244,11 @@ class EvaluationConfig(BaseModel):
 
     target: Target = "return"
     """Label of the cross-sectional IC: the forward `return`, or `vol_scaled`, the forward return
-    divided by the asset's ex-ante volatility over the horizon (a risk-adjusted IC). The
-    time-series evaluation has its own `time_series.target`."""
+    divided by the asset's ex-ante volatility over the horizon (a risk-adjusted IC). `residual`
+    subtracts the asset's ex-ante beta times the benchmark's forward return over the same bars,
+    and `residual_vol_scaled` divides that by the ex-ante volatility of the asset's residual over
+    the horizon; both need the `benchmark` argument of `evaluate`. The time-series evaluation has
+    its own `time_series.target`."""
 
     vol_span: int = Field(default=60, ge=2)
     """Span, in bars, of the exponentially weighted volatility behind `vol_scaled` targets."""
@@ -236,6 +258,17 @@ class EvaluationConfig(BaseModel):
     moved (finite and not zero) carry at least the exponential weight of this many consecutive
     latest bars: the first `vol_min_bars` returns when there are no gaps or unchanged prices,
     and as many new ones after a long gap. A longer `vol_span` relaxes the requirement."""
+
+    beta_span: int = Field(default=120, ge=2)
+    """Span, in bars, of the exponentially weighted beta behind `residual` targets: the slope of
+    the asset's one-bar returns on the benchmark's. Its weights are worth as many independent
+    returns as the span."""
+
+    beta_min_bars: int = Field(default=40, ge=2)
+    """Recent bars the beta estimate needs. It is used only while the one-bar returns on which
+    both the asset and the benchmark moved (finite and not zero) carry at least the exponential
+    weight of this many consecutive latest bars: the first `beta_min_bars` returns when there
+    are no gaps or unchanged prices, and as many new ones after a long gap."""
 
     start: datetime | None = None
     """First evaluation timestamp (inclusive, UTC). Default: the first timestamp with a score."""

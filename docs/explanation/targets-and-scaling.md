@@ -5,9 +5,9 @@ and would its average direction have benefited from the asset's return? Spearman
 address the first question. Cosine also includes the second.
 
 alphatonic reports all three for time series. It uses raw returns by default in the cross-section
-and volatility-scaled returns in time series. This page explains how the target and score scale
-determine what an association means. See [configure an evaluation](../how-to/configure-evaluation.md#choose-the-target)
-to change them.
+and volatility-scaled returns in time series, and can remove a benchmark's part of each return
+first. This page explains how the target and score scale determine what an association means. See
+[configure an evaluation](../how-to/configure-evaluation.md#choose-the-target) to change them.
 
 ## Timing and average exposure
 
@@ -87,6 +87,10 @@ Each analysis builds its target from the [forward-return label](methodology.md#f
 | --- | --- | --- |
 | `return` | The forward-return label | Cross-section (`target`) |
 | `vol_scaled` | The label divided by estimated horizon volatility | Time series (`time_series.target`) |
+| `residual` | The label minus the ex-ante beta times the benchmark's return over the same bars | |
+| `residual_vol_scaled` | The residual divided by the residual's estimated horizon volatility | |
+
+The last two are explained under [residual targets](#residual-targets).
 
 A raw return of 2% means something different for a quiet asset than for a volatile one. A
 volatility-scaled target measures the return relative to estimated risk:
@@ -212,6 +216,126 @@ A longer span reacts more slowly when volatility changes, which is the price of 
 remedies. The defaults are a reasonable start for daily and hourly bars alike. Consider a span of
 several days of bars for hourly data when prices are often unchanged or assets trade part-time.
 
+## Residual targets
+
+The first question about a crypto signal is whether it is more than bitcoin beta, and about an
+equity signal whether it is more than the market. Most crypto assets rise and fall with bitcoin,
+and most stocks with their index. A score that only forecasts the benchmark therefore correlates
+with every asset's own return over time, more strongly the higher the asset's beta, and its
+time-series IC against raw or volatility-scaled returns looks like skill in each asset. In the
+calibration experiment below, such a score is significant at 5% in 80% of the samples under the
+`return` target. The residual targets take the benchmark's part out of each return first.
+
+### Definition
+
+For a score at row `t`, delay `d` and horizon `h`, with $R_i$ the asset's simple return and $R_b$
+the benchmark's over the label's bars,
+
+$$
+\text{residual}_t = R_i(t+d \to t+d+h) - \hat\beta_{i,t}\, R_b(t+d \to t+d+h)
+$$
+
+The benchmark's return needs the same unbroken path of prices as the asset's: a benchmark price
+missing anywhere from `t` through `t + d + h` makes the target missing, as a missing beta does.
+Nothing is filled. Pass the benchmark's prices to `evaluate` as `benchmark`, a Series on the rows of
+the price table; `Evaluation.beta` holds the estimate on the evaluation grid.
+
+The residual keeps the asset's average return apart from the benchmark (the intercept of the
+regression below is not subtracted), so a score that is long assets which outperform their beta
+keeps its static [cosine](#timing-and-average-exposure) component.
+
+### The ex-ante beta
+
+$\hat\beta_{i,t}$ is the slope of a weighted least-squares regression, with intercept, of the
+asset's one-bar returns on the benchmark's, over the bars up to and including `t`: the
+exponentially weighted covariance of the two divided by the exponentially weighted variance of the
+benchmark. Only bars on which both returns exist enter, and a bar `k` rows back has weight
+$w_k = (1 - 2/(\text{beta\_span} + 1))^k$, as in the volatility estimate. This is the market-model
+regression of event studies ([MacKinlay 1997][mackinlay]) with the estimation window replaced by
+exponential weights. The estimate uses no price after `t`: a beta fitted over the whole sample would
+use returns the researcher could not have known at the score's timestamp.
+
+The weights decide how noisy the estimate is. Exponential weights are worth
+$(\sum w_k)^2 / \sum w_k^2 = (1 + \lambda)/(1 - \lambda) = \text{beta\_span}$ independent
+observations, where $\lambda = 1 - 2/(\text{beta\_span} + 1)$, so the standard error of the
+slope is about $(\sigma_\varepsilon / \sigma_b) / \sqrt{\text{beta\_span}}$, where
+$\sigma_\varepsilon$ is the asset's own volatility and $\sigma_b$ the benchmark's. The default span
+of 120 bars, twice the volatility's, gives a standard error of about 0.09 when the two volatilities
+are equal: an altcoin whose own moves are as large as bitcoin's has its beta known to about ±0.18
+at 95%. About half of the weight lies in the latest 42 bars: two months of daily bars, or under two days
+of hourly ones. A longer span is more precise and slower to follow a beta that changes.
+
+`beta_min_bars` (40 by default) plays the role of `vol_min_bars`. The estimate is used only while
+the bars on which both the asset and the benchmark moved (finite and non-zero returns) carry at
+least the weight of `beta_min_bars` consecutive latest bars: 48% of a complete history under the
+defaults, the same share as the volatility's rule. Without gaps or unchanged prices the beta starts
+after 40 paired returns. Across a gap, or a run of unchanged prices, the last estimate carries
+forward for at most 42 bars under the defaults; after a longer one it returns once enough new pairs
+have moved. A pair in which either price was unchanged stays in the
+estimate but does not count towards the rule. Supply prices from before `start` to have betas at the
+first bars of the window.
+
+### Why the residual's own volatility
+
+`residual_vol_scaled` divides the residual by the ex-ante volatility of the asset's one-bar
+residual, times $\sqrt{h}$. The one-bar residual of bar `k` is
+$e_k = r_{i,k} - \hat\beta_{i,k-1}\, r_{b,k}$, with the beta known before the bar, and its
+volatility is estimated exactly as `bar_volatility` estimates a return's: the same span, limit on
+extreme values and rule for missing estimates (`vol_span` and `vol_min_bars`).
+`Evaluation.residual_volatility` holds it.
+
+The numerator has had the benchmark taken out, so the denominator must measure the same thing. The
+asset's total volatility, $\sqrt{\beta^2\sigma_b^2 + \sigma_\varepsilon^2}$, is mostly the
+benchmark's for a high-beta asset. It would shrink that asset's residuals, and it would rise and
+fall with the benchmark's volatility while the residual does not, so calm markets would weigh more
+than turbulent ones for no reason in the residual itself. Divided by its own volatility, the
+residual has roughly unit variance at every horizon, asset and period, which is what `vol_scaled`
+achieves for raw returns. Its warm-up is the beta's plus the volatility's: about 60 bars under the
+defaults.
+
+### The benchmark among the assets
+
+When the benchmark is also one of the assets, its beta is exactly 1 and its residual exactly zero.
+Its time-series ICs under `residual` are then undefined, with status `constant_returns` for
+Spearman and Pearson and `zero_returns` for the cosine, rather than a correlation with rounding
+noise. Under `residual_vol_scaled` its residual has no volatility to estimate, so it has no targets
+and its status is `insufficient_pairs`. In the cross-section it is one asset whose residual is
+exactly zero; leave it out of the factor if that is not what you want to rank.
+
+### What a residual does not remove
+
+- **Other common factors.** One benchmark is removed. Sector, size, momentum or funding exposures
+  stay in the residual, and so does the part of a market move that a single beta does not capture,
+  such as a different beta in falling markets.
+- **Error in the beta.** The estimate is noisy (see above) and lags a beta that changes. What it
+  misses stays in the residual as $(\beta - \hat\beta)\,R_b$. A score that times the benchmark
+  earns nothing from it on average, because the error of an ex-ante estimate does not know the
+  benchmark's future, but it adds noise to every target.
+- **Stale prices.** An asset whose price is not updated when the benchmark moves shows a zero
+  return on that bar and a catch-up later, which biases its beta towards zero
+  ([Scholes and Williams 1977][scholes-williams]; [Dimson 1979][dimson]). The rule above limits the
+  share of unchanged prices but does not correct the bias. Use bars long enough for every asset to
+  trade in each.
+- **Extreme returns.** Unlike the volatility, the beta does not limit extreme values. One large
+  move of an asset on a bar when the benchmark also moved a lot shifts its beta for about a span.
+
+### Calibration
+
+The experiments in `tests/statistical/test_calibration.py` simulate ten assets with betas from 0.5
+to 1.5 and their own noise, and a score that predicts only the benchmark's next return (a
+correlation of 0.1). Over 1,000 hourly bars the time-series universe test at 5% rejects that score
+in 80% of 200 samples under the `return` target, and in 4.0% to 4.5% under `residual` and
+`residual_vol_scaled`, for Spearman, Pearson and the cosine. In 2,000 samples it rejects in 4.6%
+to 5.1% under the residual targets with one-bar labels and Gaussian returns, and in 4.8% to 5.3%
+with overlapping five-bar labels, heavy tails, clustered benchmark volatility and outages, where
+the `return` target rejects in 51% to 59%. A score that predicts each asset's own return (a
+correlation of 0.05) is found more often under `residual` than under `return`: in 99.7% of the
+samples against 90% for Spearman, and in 97% against 70% in the harder regime, because the residual
+no longer carries the benchmark's noise. With constant betas and the default span, the mean
+estimated beta after 200 bars is within 0.0014 of the truth for Gaussian returns and within 0.003
+with heavy tails, clustered benchmark volatility and outages, and the estimates' standard deviation
+for Gaussian returns of equal volatility is 0.092, against the 0.091 that $1/\sqrt{120}$ predicts.
+
 ## Signal scaling
 
 alphatonic does not rescale scores. A transformation can change what is being evaluated:
@@ -254,7 +378,17 @@ supported methods and their columns are listed in the [results reference](../ref
   §III defines volatility-scaled exposure; §VI examines position changes and costs.
 - Lo, A. W. (2002). [The Statistics of Sharpe Ratios][lo]. *Financial Analysts Journal*,
   58(4), 36–52. Sharpe-ratio uncertainty and time aggregation with serial dependence.
+- MacKinlay, A. C. (1997). [Event Studies in Economics and Finance][mackinlay]. *Journal of
+  Economic Literature*, 35(1), 13–39. Abnormal returns from the market-model regression.
+- Scholes, M. and Williams, J. (1977). [Estimating Betas from Nonsynchronous
+  Data][scholes-williams]. *Journal of Financial Economics*, 5(3), 309–327. Bias of betas from
+  prices that are not updated.
+- Dimson, E. (1979). [Risk Measurement When Shares Are Subject to Infrequent Trading][dimson].
+  *Journal of Financial Economics*, 7(2), 197–226. The same bias for thinly traded shares.
 
 [spearman]: https://doi.org/10.2307/1412159
+[mackinlay]: https://www.jstor.org/stable/2729691
+[scholes-williams]: https://doi.org/10.1016/0304-405X(77)90041-1
+[dimson]: https://doi.org/10.1016/0304-405X(79)90013-8
 [lim]: https://arxiv.org/html/1904.04912v3
 [lo]: https://traders.studentorg.berkeley.edu/papers/The-Statistics-of-Sharpe-Ratios.pdf

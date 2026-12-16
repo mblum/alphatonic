@@ -20,8 +20,9 @@ later.tearsheet("report.html", options=ReportOptions(rolling_window="14D"))
 ```
 
 `load` restores the saved result tables and configuration. It does not restore inputs or
-intermediate arrays: `forward_returns` is an empty dictionary and `volatility` is `None`. These are
-not needed to rebuild a report. Saved floating-point values round-trip exactly. Use a new directory
+intermediate arrays: `forward_returns` is an empty dictionary, and `volatility`, `beta` and
+`residual_volatility` are `None`. These are not needed to rebuild a report. With a residual target,
+the benchmark's name is saved, so the rebuilt tearsheet still names it; its prices are not. Saved floating-point values round-trip exactly. Use a new directory
 for each run: `save` replaces existing result files at the same path. A [study](run-a-study.md)
 gives each completed trial its own directory.
 
@@ -29,7 +30,7 @@ gives each completed trial its own directory.
 
 | File | Contents |
 | --- | --- |
-| `evaluation.json` | The configuration, resolved window, bar spacing and format version. |
+| `evaluation.json` | The configuration, resolved window, bar spacing, benchmark name and format version. |
 | `ic_by_timestamp.csv.gz` | `periods`: cross-sectional correlations, counts, coverage and status. |
 | `ic_summary.csv.gz` | `summary`: cross-sectional statistics per horizon and method. |
 | `ic_monthly.csv.gz` | `monthly_ic()`: monthly mean and count of cross-sectional IC. |
@@ -69,8 +70,9 @@ their time-series tables have no `cosine` rows. Older configurations with `mode`
 retired setting is ignored and tables are preserved without recomputing missing analyses. Older
 cross-sectional-only directories can therefore have `time_series=None`. Formats 1 and 2 have no
 persistence tables, so they load with `persistence=None`. Formats 1 to 3 wrote plain `.csv` files
-and still load; saving over such a directory replaces them with `.csv.gz` files. Current saves use
-format 5.
+and still load; saving over such a directory replaces them with `.csv.gz` files. Formats 1 to 5
+predate the residual targets and load with the default beta options. Current saves use format 6,
+which older versions of alphatonic cannot read.
 
 ## Keep experiments reproducible
 

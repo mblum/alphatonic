@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from alphatonic.inputs import clean_factor, clean_prices, prepare, utc_index
+from alphatonic.inputs import clean_benchmark, clean_factor, clean_prices, prepare, utc_index
 
 
 def test_wide_long_level_order_and_unsorted_factor_equivalent(panel, config):
@@ -109,3 +109,70 @@ def test_windows_history_regular_irregular_and_timezone(panel, config):
     assert utc_index(index, "test").equals(index.tz_convert("UTC").rename("timestamp"))
     naive = pd.date_range("2024-01-01", periods=3).as_unit("us")
     assert utc_index(naive, "test").dtype == pd.DatetimeTZDtype("ns", "UTC")
+
+
+def _residual(config, where="time_series"):
+    if where == "target":
+        return config.model_copy(update={"target": "residual"})
+    options = config.time_series.model_copy(update={"target": "residual_vol_scaled"})
+    return config.model_copy(update={"time_series": options})
+
+
+def test_benchmark_is_checked_like_prices_and_named_in_errors(panel):
+    benchmark = panel[1]["asset0"].rename("BTC")
+    for value, error, match in [
+        (panel[1], TypeError, "Series"),
+        (benchmark.reset_index(drop=True), TypeError, "benchmark must be indexed by timestamps"),
+        (pd.concat([benchmark, benchmark]), ValueError, "benchmark has duplicate timestamps"),
+        (benchmark.iloc[::-1], ValueError, "benchmark must be sorted"),
+        (benchmark.astype(str).mask(benchmark > 0, "x"), ValueError, "benchmark must be numeric"),
+        (benchmark.mask(benchmark.index == benchmark.index[3], 0.0), ValueError, "positive"),
+        (benchmark.mask(benchmark.index == benchmark.index[3], np.inf), ValueError, "finite"),
+    ]:
+        with pytest.raises(error, match=match):
+            clean_benchmark(value)
+    bad = benchmark.copy()
+    bad.index = pd.DatetimeIndex([pd.NaT, *benchmark.index[1:]])
+    with pytest.raises(ValueError, match="benchmark has missing timestamps"):
+        clean_benchmark(bad)
+    cleaned = clean_benchmark(benchmark.tz_convert(None))
+    assert cleaned.name == "BTC" and cleaned.index.equals(panel[1].index.rename("timestamp"))
+
+
+@pytest.mark.parametrize("where", ["target", "time_series"])
+def test_residual_target_needs_a_benchmark_and_a_benchmark_needs_one(panel, config, where):
+    x, p = panel
+    with pytest.raises(ValueError, match="needs a benchmark"):
+        prepare(x, p, _residual(config, where))
+    with pytest.raises(ValueError, match="used only by the residual targets"):
+        prepare(x, p, config, p["asset0"])
+
+
+def test_benchmark_is_read_on_the_rows_of_prices(panel, config):
+    x, p = panel
+    config = _residual(config).model_copy(update={"start": p.index[10], "end": p.index[50]})
+    benchmark = p["asset1"].drop(p.index[[5, 20]])  # rows it lacks are missing prices
+    extra = pd.Series([1.0], index=[p.index[20] + pd.Timedelta(1, "h")])
+    benchmark = pd.concat([benchmark, extra]).sort_index()  # rows prices lack are ignored
+    result = prepare(x, p, config, benchmark)
+    assert result.benchmark.index.equals(result.history.index) and len(result.history) == 50
+    assert result.benchmark.isna().tolist() == [i in (5, 20) for i in range(50)]
+    np.testing.assert_array_equal(
+        result.benchmark.dropna(), p["asset1"].iloc[:50].drop(p.index[[5, 20]])
+    )
+    assert (
+        prepare(
+            x,
+            p,
+            _residual(config.model_copy(update={"start": None, "end": None}), "target"),
+            p["asset0"],
+        )
+        .benchmark.notna()
+        .all()
+    )
+    outside = p["asset0"].iloc[:10]  # prices only before the window
+    with pytest.raises(ValueError, match="no price on the bars"):
+        prepare(x, p, config, outside)
+    shifted = p["asset0"].set_axis(p.index + pd.Timedelta(16, "h"))
+    with pytest.raises(ValueError, match="no price on the bars"):
+        prepare(x, p, config, shifted)

@@ -9,12 +9,19 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
-from alphatonic.config import EvaluationConfig, ReportOptions
+from alphatonic.config import RESIDUAL_TARGETS, EvaluationConfig, ReportOptions
 from alphatonic.cross_section import cross_sectional_ic
 from alphatonic.export import FORMAT_VERSION, columns, jsonable
 from alphatonic.inputs import Panel, prepare
 from alphatonic.progress import ProgressFactory, silent
-from alphatonic.returns import bar_volatility, forward_returns, scale_by_volatility
+from alphatonic.returns import (
+    bar_beta,
+    bar_volatility,
+    forward_returns,
+    residual_returns,
+    residual_volatility,
+    scale_by_volatility,
+)
 from alphatonic.signal_persistence import PersistenceEvaluation, evaluate_persistence
 from alphatonic.time_series import TimeSeriesEvaluation, evaluate_time_series
 
@@ -61,6 +68,22 @@ class Evaluation:
 
     persistence: PersistenceEvaluation | None = None
     """Signal persistence tables; absent in evaluations saved before format 3."""
+
+    benchmark: str | None = None
+    """The name of the benchmark Series behind `residual` targets, which the tearsheet shows.
+    `None` without a benchmark, for an unnamed one, and in evaluations saved before format 6."""
+
+    beta: pd.DataFrame | None = field(default=None, repr=False)
+    """The ex-ante beta of each asset to the benchmark on the evaluation grid, when a target is
+    residual: the `residual` target is `forward_returns[h] - beta * R_b`, where `R_b` is the
+    benchmark's forward return over the same bars. `None` otherwise and after
+    [`load`][alphatonic.Evaluation.load]."""
+
+    residual_volatility: pd.DataFrame | None = field(default=None, repr=False)
+    """The ex-ante volatility of a one-bar residual return on the evaluation grid, when a target
+    is `residual_vol_scaled`: that target is the residual divided by
+    `residual_volatility * sqrt(h)`. `None` otherwise and after
+    [`load`][alphatonic.Evaluation.load]."""
 
     def __repr__(self) -> str:
         """Describe the evaluation without printing its tables."""
@@ -135,15 +158,16 @@ class Evaluation:
         `json.dumps(result.to_dict(), allow_nan=False)` succeeds: missing values are `None`.
         Timestamps are ISO 8601 strings in UTC, durations are seconds, and each table is an
         object of equally long columns, named and ordered as in the table. Nothing is
-        recomputed, so the document holds what the tearsheet draws. Forward returns and
-        volatilities are left out, as by [`save`][alphatonic.Evaluation.save]. The results
-        reference describes the layout.
+        recomputed, so the document holds what the tearsheet draws. Forward returns,
+        volatilities and betas are left out, as by [`save`][alphatonic.Evaluation.save]. The
+        results reference describes the layout.
 
         Returns:
             A dictionary with `format` (`"alphatonic.evaluation"`), `format_version`,
-            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `metrics`, and the
-            tables under `cross_section`, `time_series` and `persistence` (the last two `None`
-            when the evaluation lacks them).
+            `alphatonic_version`, `config`, `start`, `end`, `bar_seconds`, `benchmark` (the
+            benchmark's name, or `None`), `metrics`, and the tables under `cross_section`,
+            `time_series` and `persistence` (the last two `None` when the evaluation lacks
+            them).
         """
         from alphatonic import __version__
 
@@ -158,6 +182,7 @@ class Evaluation:
             "start": jsonable(self.start),
             "end": jsonable(self.end),
             "bar_seconds": jsonable(self.bar),
+            "benchmark": self.benchmark,
             "metrics": self.metrics(),
             "cross_section": tables(
                 {"summary": self.summary, "periods": self.periods, "quantiles": self.quantiles}
@@ -169,9 +194,10 @@ class Evaluation:
     def save(self, directory: str | Path) -> Path:
         """Write the tables as gzip-compressed CSV files and the configuration as JSON.
 
-        Each table is a `.csv.gz` file that `pandas.read_csv` reads as it is. Forward returns are
-        not saved; they follow from the prices and the configuration. Existing files of the same
-        tables are replaced, including the plain `.csv` files that earlier versions wrote.
+        Each table is a `.csv.gz` file that `pandas.read_csv` reads as it is. Forward returns,
+        volatilities and betas are not saved; they follow from the prices, the benchmark and the
+        configuration. Existing files of the same tables are replaced, including the plain `.csv`
+        files that earlier versions wrote.
 
         Returns:
             The directory.
@@ -251,6 +277,7 @@ def evaluate(
     prices: pd.DataFrame,
     config: EvaluationConfig | None = None,
     *,
+    benchmark: pd.Series | None = None,
     progress: ProgressFactory = silent,
     **options: Any,
 ) -> Evaluation:
@@ -264,6 +291,10 @@ def evaluate(
     time-series IC with the return divided by the asset's ex-ante volatility over the horizon;
     `target` and `time_series.target` choose. Timestamps are read as UTC when they are naive.
 
+    The `residual` targets ask whether a signal says more than "the benchmark will rise": they
+    subtract the asset's ex-ante beta times the benchmark's return over the same bars, so they
+    need the benchmark's prices as `benchmark`.
+
     Options come either as an [`EvaluationConfig`][alphatonic.EvaluationConfig] or as keyword
     arguments with the names of its fields, not both.
 
@@ -273,6 +304,11 @@ def evaluate(
             `NaN` (and infinity) mean no score.
         prices: Prices with one row per bar and one column per asset.
         config: The evaluation options.
+        benchmark: The benchmark's prices, such as bitcoin's for crypto assets or an index's
+            for equities: a Series indexed by timestamp, checked like `prices` and read on its
+            rows, where a row it lacks is a missing price. Required by the `residual` and
+            `residual_vol_scaled` targets, and refused without them. Its name labels the
+            tearsheet. The benchmark may also be one of the assets.
         progress: A progress display; see `alphatonic.progress`. Silent by default.
         **options: Fields of `EvaluationConfig`, such as `horizons=[1, 5, 21]`.
 
@@ -281,7 +317,8 @@ def evaluate(
 
     Raises:
         TypeError: If an input has the wrong type or index.
-        ValueError: If an input is malformed or the options are invalid.
+        ValueError: If an input is malformed, the options are invalid, or the benchmark is
+            missing for a residual target or given without one.
 
     Examples:
         ```python
@@ -293,21 +330,36 @@ def evaluate(
         horizons = result.summary.loc[result.summary.method == "spearman", "horizon"].tolist()
         print(horizons)  # [1, 5]
         ```
+
+        With an equal-weighted index of the same assets as the benchmark, the time-series IC
+        is measured against the part of each return the index does not explain:
+
+        ```python
+        index = prices.div(prices.iloc[0]).mean(axis=1).rename("equal-weighted index")
+        residual = evaluate(
+            factor,
+            prices,
+            benchmark=index,
+            horizons=[1],
+            time_series={"target": "residual", "bootstrap_samples": 0},
+        )
+        print(residual.benchmark, residual.beta.shape)  # equal-weighted index (300, 20)
+        ```
     """
     if config is not None and options:
         raise TypeError("pass either a config or keyword options, not both")
     config = config or EvaluationConfig(**options)
-    panel = prepare(factor, prices, config)
+    panel = prepare(factor, prices, config, benchmark)
     labels = {
         horizon: forward_returns(panel.prices, horizon, config.delay) for horizon in config.horizons
     }
-    volatility, targets = _targets(labels, panel, config)
+    targets = _targets(labels, panel, config)
     periods, summary, quantiles = cross_sectional_ic(
-        panel.factor, targets["cross_sectional"], panel.prices, config, progress
+        panel.factor, targets.by_analysis["cross_sectional"], panel.prices, config, progress
     )
     time_series = evaluate_time_series(
         panel.factor,
-        targets["time_series"],
+        targets.by_analysis["time_series"],
         config,
         cast(pd.DatetimeIndex, panel.factor.index),  # prepare validates the timestamp index.
         panel.start,
@@ -324,25 +376,64 @@ def evaluate(
         quantiles=quantiles,
         time_series=time_series,
         forward_returns=labels,
-        volatility=volatility,
+        volatility=targets.volatility,
         persistence=evaluate_persistence(panel.factor, panel.prices, config),
+        benchmark=None
+        if panel.benchmark is None or panel.benchmark.name is None
+        else str(panel.benchmark.name),
+        beta=targets.beta,
+        residual_volatility=targets.residual_volatility,
     )
 
 
-def _targets(
-    labels: dict[int, pd.DataFrame], panel: Panel, config: EvaluationConfig
-) -> tuple[pd.DataFrame | None, dict[str, dict[int, pd.DataFrame]]]:
-    """Return the volatility estimate, if needed, and the targets of both analyses."""
+@dataclass(frozen=True)
+class _Targets:
+    """The targets of both analyses, and the estimates on the grid that built them."""
+
+    by_analysis: dict[str, dict[int, pd.DataFrame]]
+    volatility: pd.DataFrame | None = None
+    beta: pd.DataFrame | None = None
+    residual_volatility: pd.DataFrame | None = None
+
+
+def _targets(labels: dict[int, pd.DataFrame], panel: Panel, config: EvaluationConfig) -> _Targets:
+    """Return the targets of both analyses with the estimates they need, computed once each."""
     kinds = {
         "cross_sectional": config.target,
         "time_series": config.time_series.target,
     }
-    if "vol_scaled" not in kinds.values():
-        return None, dict.fromkeys(kinds, labels)
-    volatility = bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
-        panel.prices.index
+    used = set(kinds.values())
+    grid = panel.prices.index
+    built: dict[str, dict[int, pd.DataFrame]] = {"return": labels}
+    volatility = beta = residual_vol = None
+    if "vol_scaled" in used:
+        volatility = bar_volatility(panel.history, config.vol_span, config.vol_min_bars).reindex(
+            grid
+        )
+        built["vol_scaled"] = {
+            h: scale_by_volatility(label, volatility, h) for h, label in labels.items()
+        }
+    if used & set(RESIDUAL_TARGETS):
+        # prepare refuses a residual target without a benchmark.
+        market = cast(pd.Series, panel.benchmark)
+        history_beta = bar_beta(panel.history, market, config.beta_span, config.beta_min_bars)
+        beta = history_beta.reindex(grid)
+        on_grid = market.reindex(grid).to_frame()
+        built["residual"] = {
+            h: residual_returns(label, forward_returns(on_grid, h, config.delay).iloc[:, 0], beta)
+            for h, label in labels.items()
+        }
+        if "residual_vol_scaled" in used:
+            residual_vol = residual_volatility(
+                panel.history, market, history_beta, config.vol_span, config.vol_min_bars
+            ).reindex(grid)
+            built["residual_vol_scaled"] = {
+                h: scale_by_volatility(residual, residual_vol, h)
+                for h, residual in built["residual"].items()
+            }
+    return _Targets(
+        by_analysis={analysis: built[kind] for analysis, kind in kinds.items()},
+        volatility=volatility,
+        beta=beta,
+        residual_volatility=residual_vol,
     )
-    scaled = {h: scale_by_volatility(label, volatility, h) for h, label in labels.items()}
-    return volatility, {
-        analysis: scaled if kind == "vol_scaled" else labels for analysis, kind in kinds.items()
-    }

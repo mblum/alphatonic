@@ -185,3 +185,53 @@ def test_board_gives_each_interval_a_column_of_its_own_outside_the_overview(
     assert "<span>95% interval</span>" in page and "sort=cs_ci" not in page
     assert 'title="Newey–West 95% interval of the rank IC"' in page
     assert "Signal" in render_board(study, sort="cs_ci")
+
+
+@pytest.mark.parametrize(
+    ("cs", "ts", "benchmark", "line"),
+    [
+        (
+            "return",
+            "vol_scaled",
+            None,
+            "Cross-section: forward return · time series: vol-scaled return "
+            "(EWMA volatility, span 60 bars)",
+        ),
+        (
+            "return",
+            "residual",
+            "BTC",
+            "Cross-section: forward return · time series: residual return "
+            "(beta to BTC, EWMA span 120 bars)",
+        ),
+        (
+            "residual_vol_scaled",
+            "vol_scaled",
+            None,
+            "Cross-section: vol-scaled residual return · time series: vol-scaled return "
+            "(EWMA volatility, span 60 bars; beta to the benchmark, EWMA span 120 bars)",
+        ),
+    ],
+)
+def test_return_targets_line_names_the_benchmark_and_the_spans(cs, ts, benchmark, line):
+    from alphatonic import EvaluationConfig
+    from alphatonic.report import _targets
+
+    config = EvaluationConfig(target=cs, time_series={"target": ts})
+    assert _targets(config, benchmark) == line
+
+
+def test_tearsheet_of_a_residual_evaluation_shows_the_escaped_benchmark(panel, config):
+    from alphatonic import evaluate
+
+    factor, prices = panel
+    options = config.time_series.model_copy(update={"target": "residual_vol_scaled"})
+    config = config.model_copy(
+        update={"beta_span": 30, "beta_min_bars": 10, "time_series": options}
+    )
+    result = evaluate(factor, prices, config, benchmark=prices["asset1"].rename("<BTC>"))
+    page = result.render_tearsheet()
+    assert "beta to &lt;BTC&gt;, EWMA span 30 bars" in page and "<BTC>" not in page
+    assert (
+        "volatility-scaled residual return, in σ of the residual&#39;s horizon volatility" in page
+    )

@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from alphatonic import ReportOptions
 from alphatonic.report.figures import (
@@ -59,3 +60,24 @@ def test_quantile_chart_gives_each_horizon_its_own_panel_and_scale():
     assert short[0]["columns"][1]["values"] == [2, 1, 0]
     # No panel fixes a y domain, so each is drawn to the range of its own horizon.
     assert all("domain" not in panel["y"] for panel in spec["panels"])
+
+
+@pytest.mark.parametrize(
+    ("vol_scaled", "residual", "axis", "scale"),
+    [
+        (False, False, "Mean forward return (bps)", 10000),
+        (True, False, "Mean vol-scaled return (σ)", 1),
+        (False, True, "Mean residual return (bps)", 10000),
+        (True, True, "Mean vol-scaled residual return (σ)", 1),
+    ],
+)
+def test_quantile_chart_names_the_target_and_its_units(vol_scaled, residual, axis, scale):
+    frame = pd.DataFrame(
+        {"horizon": [1, 1], "quantile": [1, 2], "mean_return": [0.0002, 0.0005], "n_pairs": [4, 4]}
+    )
+    spec = quantile_figure(
+        frame, unit="Assets", quantiles=2, vol_scaled=vol_scaled, residual=residual
+    )
+    panel = spec["panels"][0]
+    assert panel["y"]["label"] == axis
+    assert panel["series"][0]["y"] == pytest.approx([0.0002 * scale, 0.0005 * scale])

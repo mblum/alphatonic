@@ -38,6 +38,16 @@ def returns(prices, horizon, delay=0):
     return result
 
 
+def one_bar(prices):
+    """One asset's simple return from the row before, `NaN` unless both rows have prices."""
+    return [
+        prices[i] / prices[i - 1] - 1
+        if i and np.isfinite(prices[i]) and np.isfinite(prices[i - 1])
+        else np.nan
+        for i in range(len(prices))
+    ]
+
+
 def volatility(prices, span, min_bars, clip=5.0):
     """One asset's exponentially weighted standard deviation of one-bar returns, row by row.
 
@@ -47,15 +57,14 @@ def volatility(prices, span, min_bars, clip=5.0):
     `clip` times that first estimate of the row before (when there is one) and the estimate is
     computed again.
     """
+    return return_volatility(one_bar(prices), span, min_bars, clip)
+
+
+def return_volatility(raw, span, min_bars, clip=5.0):
+    """The estimate of `volatility`, from one-bar returns `raw` (`NaN` where missing)."""
     decay = 1 - 2 / (span + 1)
     needed = fsum(decay**k for k in range(min_bars))
-    rows = range(len(prices))
-    raw = [
-        prices[i] / prices[i - 1] - 1
-        if i and np.isfinite(prices[i]) and np.isfinite(prices[i - 1])
-        else np.nan
-        for i in rows
-    ]
+    rows = range(len(raw))
 
     def estimate(values):
         result = []
@@ -86,6 +95,48 @@ def volatility(prices, span, min_bars, clip=5.0):
 
 def _finite(values, last):
     return [i for i in range(last + 1) if np.isfinite(values[i])]
+
+
+def beta(prices, benchmark, span, min_bars):
+    """One asset's exponentially weighted beta to a benchmark, row by row.
+
+    The slope of a weighted least-squares line, with intercept, through the bars up to the row
+    on which both one-bar returns are finite; a bar `k` rows back has weight `decay ** k`. The
+    estimate is missing unless the bars on which both returns are non-zero weigh at least as
+    much as `min_bars` consecutive latest bars would.
+    """
+    decay = 1 - 2 / (span + 1)
+    needed = fsum(decay**k for k in range(min_bars))
+    x, y = one_bar(benchmark), one_bar(prices)
+    result = []
+    for t in range(len(prices)):
+        pairs = [
+            (decay ** (t - i), x[i], y[i])
+            for i in range(t + 1)
+            if np.isfinite(x[i]) and np.isfinite(y[i])
+        ]
+        if fsum(w for w, a, b in pairs if a != 0 and b != 0) < needed - 1e-12:
+            result.append(np.nan)
+            continue
+        total = fsum(w for w, _, _ in pairs)
+        mx = fsum(w * a for w, a, _ in pairs) / total
+        my = fsum(w * b for w, _, b in pairs) / total
+        covariance = fsum(w * (a - mx) * (b - my) for w, a, b in pairs)
+        variance = fsum(w * (a - mx) ** 2 for w, a, _ in pairs)
+        result.append(covariance / variance if variance > 0 else np.nan)
+    return result
+
+
+def residual_volatility(prices, benchmark, betas, span, min_bars, clip=5.0):
+    """`return_volatility` of one asset's one-bar residuals `r - beta[k - 1] * r_benchmark`."""
+    x, y = one_bar(benchmark), one_bar(prices)
+    residual = [
+        y[k] - betas[k - 1] * x[k] if k and np.isfinite(betas[k - 1]) else np.nan
+        for k in range(len(prices))
+    ]
+    return return_volatility(
+        [v if np.isfinite(v) else np.nan for v in residual], span, min_bars, clip
+    )
 
 
 def hac(values, lags):

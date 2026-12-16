@@ -104,3 +104,56 @@ def test_known_time_series_positive_negative_and_zero_association(config):
     ].set_index("asset")
     np.testing.assert_allclose(pearson.ic, [1, -1, 0], atol=2e-12)
     assert pearson.n_pairs.tolist() == [6, 6, 6]
+
+
+def test_residual_target_strips_benchmark_timing_and_matches_independent_oracle(config):
+    # A researcher asks whether a crypto signal is more than bitcoin beta. Four assets move with
+    # a benchmark (betas 0.5 to 1.5) plus their own noise; the scores know the benchmark's next
+    # return and nothing about the assets' own moves. Every IC of the residual target must equal
+    # the correlation of the scores with residuals built by the scalar oracles from the prices.
+    from tests.support import oracles
+
+    rng = np.random.default_rng(2024)
+    n, betas = 160, np.array([0.5, 0.9, 1.2, 1.5])
+    index = pd.date_range("2024-01-01", periods=n, freq="h", tz="UTC")
+    market = 0.01 * rng.standard_normal(n)
+    returns = market[:, None] * betas + 0.006 * rng.standard_normal((n, len(betas)))
+    benchmark = 100 * np.cumprod(1 + market)
+    benchmark[60:63] = np.nan
+    prices = 100 * np.cumprod(1 + returns, axis=0)
+    prices[100:102, 2] = np.nan
+    scores = np.tile(np.r_[market[1:], np.nan][:, None], (1, len(betas)))
+    scores += 0.004 * rng.standard_normal(scores.shape)
+    columns = [f"coin{j}" for j in range(len(betas))]
+    x = pd.DataFrame(scores, index=index, columns=columns)
+    p = pd.DataFrame(prices, index=index, columns=columns)
+    options = config.time_series.model_copy(update={"target": "residual"})
+    config = config.model_copy(
+        update={"target": "residual", "beta_span": 30, "beta_min_bars": 10, "time_series": options}
+    )
+    result = evaluate(x, p, config, benchmark=pd.Series(benchmark, index=index, name="BTC"))
+    returns_only = options.model_copy(update={"target": "return"})
+    raw = evaluate(
+        x, p, config.model_copy(update={"target": "return", "time_series": returns_only})
+    )
+
+    beta = np.column_stack([oracles.beta(column, benchmark, 30, 10) for column in prices.T])
+    assets = result.time_series.assets.set_index(["horizon", "method", "asset"])
+    for h in config.horizons:
+        residual = oracles.returns(prices, h) - beta * oracles.returns(benchmark[:, None], h)
+        for method in ["spearman", "pearson", "cosine"]:
+            for j, asset in enumerate(columns):
+                expected = oracles.correlation(scores[:, j], residual[:, j], method)
+                assert assets.loc[(h, method, asset), "ic"] == pytest.approx(expected, abs=2e-12)
+        periods = result.periods.loc[result.periods.horizon == h].reset_index(drop=True)
+        for t, row in periods.iterrows():
+            expected = oracles.correlation(scores[t], residual[t], "spearman")
+            assert row.spearman == pytest.approx(expected, abs=2e-12, nan_ok=True)
+        assert periods.status.eq("valid").sum() > 100
+    # The timing that the raw return rewards is gone from the residual.
+    summary = {
+        name: frame.time_series.summary.set_index(["horizon", "method"])["mean"]
+        for name, frame in [("residual", result), ("return", raw)]
+    }
+    assert summary["return"][1, "pearson"] > 0.5
+    assert abs(summary["residual"][1, "pearson"]) < 0.15

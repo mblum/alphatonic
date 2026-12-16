@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Residual targets that take a benchmark's part out of each return, so that a signal which only
+  times the market (bitcoin for crypto assets, the index for equities) no longer looks like skill
+  in every asset. Set `target` or `time_series.target` to `residual` (the forward return minus the
+  asset's ex-ante beta times the benchmark's forward return) or `residual_vol_scaled` (that
+  residual divided by its own ex-ante volatility), and pass the benchmark's prices to `evaluate` or
+  `Study.evaluate` as `benchmark=`. The beta is estimated from past one-bar returns with
+  exponential weights; `beta_span` (120 bars) and `beta_min_bars` (40) set it, and
+  `Evaluation.beta` and `Evaluation.residual_volatility` hold the estimates. The tearsheet names
+  the benchmark and the beta span, and a study's data fingerprint includes the benchmark when one
+  is given.
+
+### Changed
+
+- Saved evaluations use format 6, which records the beta options and the benchmark's name.
+  Directories saved by earlier versions still load; earlier versions of alphatonic cannot load
+  format 6.
+
 ## [0.4.0] - 2026-11-30
 
 ### Changed
