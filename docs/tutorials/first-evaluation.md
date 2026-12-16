@@ -50,9 +50,10 @@ is one horizon:
 
 - `mean` is the average, over timestamps, of the Spearman correlation between scores and forward
   returns across the 50 assets.
-- `ci95_lower` and `ci95_upper` come from a Newey–West standard error. Labels at longer
-  horizons overlap, so adjacent ICs are dependent and a plain standard error would be too
-  small when dependence is positive; see [dependence and uncertainty](../explanation/inference.md).
+- `ci95_lower` and `ci95_upper` come from a t-test whose standard error allows for dependence
+  over time. Labels at longer horizons overlap, so adjacent ICs are dependent and a plain
+  standard error would be too small when dependence is positive; see
+  [dependence and uncertainty](../explanation/inference.md).
 - `ic_ir` is mean divided by standard deviation, **not** annualised.
 - `n_periods` counts timestamps with a valid IC; the last 21 rows have no 21-bar label.
 

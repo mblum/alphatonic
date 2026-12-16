@@ -158,11 +158,6 @@ def _summarize(periods: pd.DataFrame, config: EvaluationConfig) -> pd.DataFrame:
         horizon = cast(int, horizon)
         for method in METHODS:
             series = group[method]
-            n = int(series.notna().sum())
-            automatic = int(np.floor(4 * (n / 100) ** (2 / 9))) if n else 0
-            lags = max(
-                int(horizon) - 1, config.hac_lags if config.hac_lags is not None else automatic
-            )
             summaries.append(
                 {
                     "horizon": horizon,
@@ -171,7 +166,7 @@ def _summarize(periods: pd.DataFrame, config: EvaluationConfig) -> pd.DataFrame:
                     "skipped_periods": int(series.isna().sum()),
                     "mean_pair_coverage": float(group["pair_coverage"].mean()),
                     "mean_n_pairs": float(group["n_pairs"].mean()),
-                    **summarize_ic(series, lags),
+                    **summarize_ic(series, horizon=horizon),
                 }
             )
     return pd.DataFrame(summaries)

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from math import erfc, lgamma, sqrt
+from functools import cache
+from math import lgamma, sqrt
 
 import numpy as np
 import pandas as pd
@@ -10,8 +11,6 @@ import pandas as pd
 BLOCK_ROWS = 256
 """Rows (or columns) processed at once by the matrix routines, which bounds their temporary
 arrays."""
-
-_Z95 = 1.959963984540054
 
 ZERO_TOLERANCE = 1e-12
 """Correlations smaller than this in magnitude are floating-point noise and are reported as 0.
@@ -249,30 +248,60 @@ class ResampledCorrelations:
         return _snap(np.clip(result, -1, 1))
 
 
-def summarize_ic(series: pd.Series, lags: int) -> dict[str, float | int]:
-    """Summarize a series of ICs with a Newey-West standard error of its mean.
+def summarize_ic(series: pd.Series, *, horizon: int = 1) -> dict[str, float | int]:
+    """Summarise a series of ICs and test that their mean is zero, allowing for overlap.
 
-    The standard error uses Bartlett weights and an `n / (n - 1)` correction. Missing periods
-    contribute zero scores but keep their time positions, so lag `k` always means `k` bars, and
-    the denominator is the number of valid observations, not the length of the series. The
-    p-value and 95% interval use the asymptotic normal approximation. Statistics that cannot be
-    computed are omitted from the result: no spread below two observations, no ratio for a
-    constant series, and no inference unless there are more observations than `lags + 1`.
+    The test is the equal-weighted cosine (EWC) t-test of Lazarus, Lewis, Stock and Watson
+    (2018), which the time-series analysis also uses. It reads the rows from the first to the
+    last valid IC, `T` of them, of which `n` are valid; a missing IC between them contributes
+    zero after centring and keeps its place in time, so that a row is always one bar. With
+    `dof = ewc_dof(T, horizon)` cosine terms, which stay at least four horizons long, the
+    standard error of the mean is `sqrt(T * lrv) / n`, where `lrv` is the long-run variance of
+    the centred ICs from those terms (`ewc_long_run_variance`). The t-statistic, the mean over
+    the standard error, is compared with Student's t with `dof` degrees of freedom, for a
+    two-sided p-value and the interval `mean ± t(0.975, dof) * hac_se`.
+
+    Statistics that cannot be computed are omitted from the result: no spread below two
+    observations, no ratio for a constant series, and no test when the rows are too few for
+    one cosine term (fewer than 4, or fewer than `2 * horizon`) or the standard error is zero.
 
     Args:
-        series: ICs in time order, with `NaN` for periods without a valid IC.
-        lags: Number of autocovariance lags in the standard error.
+        series: ICs in time order, one row per bar, with `NaN` for bars without a valid IC.
+        horizon: Length of the labels in bars. Labels that overlap make neighbouring ICs
+            dependent over about one horizon, so the test uses only cosines that span at least
+            four of them.
 
     Returns:
-        `n_periods`, `hac_lags` and, when defined, `mean`, `positive_fraction`, `std`, `ic_ir`
-        (mean / std, not annualized), `hac_se`, `hac_z`, `hac_p_value`, `ci95_lower` and
-        `ci95_upper`.
+        `n_periods`, `hac_dof` (0 without a test) and, when defined, `mean`,
+        `positive_fraction`, `std`, `ic_ir` (mean / std, not annualised), `hac_se`, `hac_t`,
+        `hac_p_value`, `ci95_lower` and `ci95_upper`.
+
+    Raises:
+        ValueError: If `horizon` is not a positive integer.
+
+    Examples:
+        ```python
+        import numpy as np
+        import pandas as pd
+
+        from alphatonic import summarize_ic
+
+        ics = pd.Series(np.random.default_rng(0).normal(0.02, 0.1, 500))
+        result = summarize_ic(ics, horizon=5)
+        print(result["n_periods"], result["hac_dof"])  # 500 25
+        ```
     """
-    valid = series.dropna()
-    n = len(valid)
-    result: dict[str, float | int] = {"n_periods": n, "hac_lags": lags}
+    if isinstance(horizon, bool) or not isinstance(horizon, int | np.integer) or horizon < 1:
+        raise ValueError(f"horizon must be a positive integer, not {horizon!r}")
+    values = series.to_numpy(dtype=float)
+    present = np.flatnonzero(np.isfinite(values))
+    n = len(present)
+    span = values[present[0] : present[-1] + 1] if n else values[:0]
+    dof = ewc_dof(len(span), int(horizon))
+    result: dict[str, float | int] = {"n_periods": n, "hac_dof": dof}
     if not n:
         return result
+    valid = values[present]
     mean = float(valid.mean())
     result.update(mean=mean, positive_fraction=float((valid > 0).mean()))
     if n < 2:
@@ -281,22 +310,21 @@ def summarize_ic(series: pd.Series, lags: int) -> dict[str, float | int]:
     result["std"] = std
     if std <= 1e-12:
         return result
-    result["ic_ir"] = mean / std  # Deliberately not annualized.
-    if n <= lags + 1:
+    result["ic_ir"] = mean / std  # Deliberately not annualised.
+    if dof < 1:
         return result
-    scores = (series - mean).fillna(0).to_numpy(dtype=float)
-    meat = float(scores @ scores)
-    for lag in range(1, lags + 1):
-        meat += 2 * (1 - lag / (lags + 1)) * float(scores[lag:] @ scores[:-lag])
-    se = sqrt(max(meat, 0) / (n * (n - 1)))
+    centred = np.where(np.isfinite(span), span - mean, 0.0)
+    lrv = float(ewc_long_run_variance(centred[:, None], dof)[0])
+    se = sqrt(len(span) * max(lrv, 0.0)) / n
     if se > 1e-12:
-        z = mean / se
+        t = mean / se
+        width = t_quantile(dof) * se
         result.update(
             hac_se=se,
-            hac_z=z,
-            hac_p_value=erfc(abs(z) / sqrt(2)),
-            ci95_lower=mean - _Z95 * se,
-            ci95_upper=mean + _Z95 * se,
+            hac_t=t,
+            hac_p_value=float(t_p_value(np.array(t), dof)),
+            ci95_lower=mean - width,
+            ci95_upper=mean + width,
         )
     return result
 
@@ -403,6 +431,28 @@ def t_p_value(t: np.ndarray, dof: int) -> np.ndarray:
     # 1 - x is computed on its own, so that p-values near 1 keep their accuracy.
     complement = np.divide(square, dof + square, out=np.ones(square.shape), where=square < np.inf)
     return _regularized_beta(dof / 2, 0.5, dof / (dof + square), complement)
+
+
+@cache
+def t_quantile(dof: int, probability: float = 0.975) -> float:
+    """Return the `probability` quantile of Student's t with `dof` degrees of freedom.
+
+    It inverts `t_p_value` by bisection, to the precision of a float. `probability` must be
+    above 0.5.
+    """
+    target = 2 * (1 - probability)
+    low, high = 0.0, 1.0
+    while t_p_value(np.array(high), dof) > target:
+        low, high = high, 2 * high
+    for _ in range(200):
+        middle = (low + high) / 2
+        if middle in (low, high):
+            break
+        if t_p_value(np.array(middle), dof) > target:
+            low = middle
+        else:
+            high = middle
+    return high
 
 
 def _regularized_beta(a: float, b: float, x: np.ndarray, complement: np.ndarray) -> np.ndarray:

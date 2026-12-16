@@ -25,7 +25,7 @@ COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("signal", "Signal", "Trial"),
     ("cs_ic", "Rank IC", "Cross-sectional"),
     ("cs_ci", "95% interval", "Cross-sectional"),
-    ("cs_z", "z", "Cross-sectional"),
+    ("cs_t", "t", "Cross-sectional"),
     ("cs_p", "p", "Cross-sectional"),
     ("adjusted_p", "p × trials", "Cross-sectional"),
     ("ts_ic", "Rank IC", "Time-series"),
@@ -51,8 +51,8 @@ Every column but those of `INTERVALS` sorts the page. The caller's context keys 
 group after `assets`."""
 
 NAMES: dict[str, str] = {
-    "cs_ci": "Newey–West 95% interval of the rank IC",
-    "cs_z": "z-statistic of the rank IC",
+    "cs_ci": "95% interval of the rank IC, from its t-test",
+    "cs_t": "t-statistic of the rank IC",
     "cs_p": "p-value of the rank IC",
     "ts_ci": "Block-bootstrap 95% interval of the mean rank IC over assets",
     "ts_t": "t-statistic of the rank IC",
@@ -81,7 +81,7 @@ INTERVALS: tuple[str, ...] = ("cs_ci", "ts_ci", "ts_cosine_ci")
 
 OVERVIEW: tuple[str, ...] = (
     "cs_ic",
-    "cs_z",
+    "cs_t",
     "adjusted_p",
     "ts_ic",
     "ts_adjusted_p",
@@ -113,7 +113,7 @@ trial count is a lower bound on the alternatives tried."""
 
 RANKED: dict[str, bool] = {
     "cs_ic": True,
-    "cs_z": True,
+    "cs_t": True,
     "cs_p": False,
     "adjusted_p": False,
     "ts_ic": True,
@@ -183,7 +183,7 @@ def render_board(
             "heading": heading,
             "name": NAMES.get(key),
             "group": group,
-            "numeric": key in {"cs_ic", "cs_ci", "cs_z", "cs_p", "trials", "adjusted_p", "assets"}
+            "numeric": key in {"cs_ic", "cs_ci", "cs_t", "cs_p", "trials", "adjusted_p", "assets"}
             or key.startswith("ts_"),
             "sortable": key not in INTERVALS,
             "order": _next_order(key, data["sort"], data["descending"]),

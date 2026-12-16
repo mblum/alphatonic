@@ -76,8 +76,9 @@ measure coverage against a historical universe.
 Timestamps are weighted equally. Reported: mean, sample standard deviation, positive fraction, and
 **ICIR = mean / standard deviation**, without annualisation.
 
-The [Newey–West explanation](inference.md#cross-sectional-mean-neweywest) covers uncertainty
-for this mean, including its test, interval, lag count and missing-period handling.
+The [explanation of its t-test](inference.md#cross-sectional-mean) covers uncertainty for this
+mean, including its test, interval, degrees of freedom and missing-period handling, and why it
+replaced the Newey–West standard error of formats 1 to 5.
 
 ## Time-series evaluation
 

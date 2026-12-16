@@ -3,7 +3,7 @@ import pytest
 
 from alphatonic.cross_section import cross_sectional_ic
 from tests.support.assertions import same_numbers
-from tests.support.oracles import correlation
+from tests.support.oracles import correlation, ewc_mean_test
 
 
 def test_every_period_counts_correlations_and_summary(panel, config):
@@ -42,6 +42,12 @@ def test_every_period_counts_correlations_and_summary(panel, config):
         assert row.mean == pytest.approx(values.mean())
         assert row.std == pytest.approx(values.std())
         assert row.n_periods == len(values)
-        assert row.hac_lags >= row.horizon - 1
+        # The test sees the timestamps in order, gaps in place, and the row's own horizon.
+        in_place = periods.loc[periods.horizon == row.horizon, row.method].to_numpy(dtype=float)
+        dof, se, t = ewc_mean_test(in_place, row.horizon)
+        assert row.hac_dof == dof
+        assert (np.isnan(row.hac_se), np.isnan(row.hac_t)) == (se is None, t is None)
+        if se is not None:
+            assert row.hac_se == pytest.approx(se) and row.hac_t == pytest.approx(t)
     assert set(buckets.timestamp).isdisjoint(set(x.index[:3]))
     assert (buckets.groupby(["timestamp", "horizon"]).n_pairs.sum() >= 3).all()

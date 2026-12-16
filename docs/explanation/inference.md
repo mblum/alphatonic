@@ -8,7 +8,7 @@ The estimand—the quantity being estimated—determines the calculation:
 
 | Result | Estimand | Uncertainty calculation |
 | --- | --- | --- |
-| Cross-sectional summary | Mean of the valid timestamp ICs | Newey–West standard error, normal test and interval |
+| Cross-sectional summary | Mean of the valid timestamp ICs | EWC standard error, Student t test and interval |
 | Full-period time-series asset | One asset's score–target association | Paired circular block percentile interval; separate EWC zero-IC test |
 | Full-period time-series summary | Equal-weight mean of eligible asset ICs | Shared time blocks for the interval; EWC on aggregated bar contributions for the test |
 
@@ -50,40 +50,74 @@ uncertainty; negative ones can reduce it. The infinite-sample counterpart of the
 is the **long-run variance**, when the autocovariances are summable. HAC estimators approximate
 it using a finite history; [Newey and West (1987)][nw] give the Bartlett-weighted construction.
 
-## Cross-sectional mean: Newey–West
+## Cross-sectional mean: EWC t-test { #cross-sectional-mean }
 
-Let $c_t$ be the IC at grid row $t$, $m_t$ indicate whether it is available, and
-$n=\sum_t m_t$. Alphatonic averages the $n$ valid ICs with equal weight. Define $q_t=c_t-\bar c$
-on valid rows and $q_t=0$ elsewhere. For lag count $L$, the implementation computes
-
-$$
-\widehat{\operatorname{se}}(\bar c)^2
-=\frac{\displaystyle\sum_{t=1}^{T}q_t^2+
-2\sum_{k=1}^{L}\left(1-\frac{k}{L+1}\right)
-\sum_{t=k+1}^{T}q_tq_{t-k}}{n(n-1)}.
-$$
-
-The denominator includes an $n/(n-1)$ correction relative to division by $n^2$. Missing rows
-contribute no centred score, but retain their positions: two valid ICs separated by a missing bar
-are two bars apart. This is bookkeeping for the variance calculation, not imputation of a zero IC.
-
-The automatic lag count is
+Let $c_t$ be the IC at grid row $t$, keep the rows from the first to the last valid IC, and call
+their number $T$. Let $n$ be the number of valid ICs among them. Alphatonic averages the $n$
+valid ICs with equal weight. Define $q_t=c_t-\bar c$ on valid rows and $q_t=0$ elsewhere. With
+$\nu$ cosine terms (defined below), the long-run variance of $q_t$ is estimated by the
+equal-weighted cosine (EWC) estimator of [Lazarus et al. (2018)][har],
 
 $$
-L=\max\left(h-1,\left\lfloor4(n/100)^{2/9}\right\rfloor\right),
+\Lambda_j=\sqrt{\frac{2}{T}}\sum_{t=1}^{T}
+\cos\left(\frac{\pi j(t-1/2)}{T}\right)q_t,\qquad
+\widehat\Omega=\frac{1}{\nu}\sum_{j=1}^{\nu}\Lambda_j^2,\qquad
+\widehat{\operatorname{se}}(\bar c)=\frac{\sqrt{T\widehat\Omega}}{n}.
 $$
 
-where $h$ is the return horizon. An explicit `hac_lags` replaces the second term, and the
-$h-1$ floor still applies. This is a rule of thumb, not a fitted dependence model. In particular,
-it is not the larger-bandwidth procedure with fixed-b critical values recommended by
-[Lazarus et al. (2018)][har]. Longer dependence can remain beyond the selected lag count.
+With every row valid, $n=T$ and $\widehat{\operatorname{se}}(\bar c)^2=\widehat\Omega/T$, the
+usual variance of a mean from its long-run variance. Missing rows inside the span contribute no
+centred value but keep their positions: two valid ICs separated by a missing bar are two bars
+apart. This is bookkeeping for the variance calculation, not imputation of a zero IC. Rows before
+the first valid IC and after the last (the warm-up of a score, or labels that have not matured)
+are not part of $T$.
 
-The statistic is $z=\bar c/\widehat{\operatorname{se}}(\bar c)$. Its two-sided p-value and
-$\bar c\pm1.959964\,\widehat{\operatorname{se}}(\bar c)$ interval use the standard normal
-approximation. The interval estimates the mean IC and is not clipped to the correlation bounds.
-Inference needs $n>L+1$, non-negligible sample variation and a positive standard
-error. Those checks establish computability, not finite-sample accuracy. Short histories and
-large lag counts relative to history can still produce unreliable inference.
+The number of terms is the one used by the time-series tests,
+
+$$
+\nu=\min\left(\left\lfloor0.4T^{2/3}\right\rfloor,
+\left\lfloor\frac{T}{2h}\right\rfloor\right),
+$$
+
+where $h$ is the return horizon; it is stored as `hac_dof`. The statistic is
+$t=\bar c/\widehat{\operatorname{se}}(\bar c)$, with a two-sided p-value from the Student t
+distribution with $\nu$ degrees of freedom, and the interval is
+$\bar c\pm t_{0.975,\nu}\,\widehat{\operatorname{se}}(\bar c)$. The interval estimates the mean
+IC and is not clipped to the correlation bounds. Inference needs at least one cosine term, two
+valid ICs, non-negligible variation and a positive standard error. Those checks establish
+computability, not finite-sample accuracy.
+
+### Why not Newey–West
+
+Until format 6 the cross-sectional mean used a [Newey and West (1987)][nw] standard error with
+$\max(h-1,\lfloor4(n/100)^{2/9}\rfloor)$ lags and a normal reference. That rule rejects a true
+null too often when scores are persistent and labels overlap, which is the usual case for a
+factor evaluated at several horizons.
+
+Under the null, the ICs of bars $t$ and $t+k$ share $h-k$ one-bar returns, and their scores are
+similar when the signal changes slowly. With highly persistent scores their autocovariance is
+close to the triangle $\gamma_k\approx(1-k/h)\gamma_0$ for $k<h$, so the long-run variance is
+about $\gamma_0\sum_{|k|<h}(1-|k|/h)=h\gamma_0$. Bartlett weights with $h-1$ lags multiply each
+of those autocovariances by $1-k/h$ again, which gives about $2h\gamma_0/3$: the standard error
+is about $\sqrt{2/3}\approx0.82$ of what it should be, and a nominal 5% test rejects about 11% of
+the time. The calibration below finds 9% at $h=5$ and 11.5% at $h=20$ with 500 bars and score
+persistence 0.95; with unpersistent scores the ICs are uncorrelated and the rule was right.
+
+More lags would shrink that bias and add variance, and the normal reference ignores both. EWC with
+the Student t reference of fixed-smoothing asymptotics is the remedy Lazarus et al. recommend for
+this trade-off, and the time-series tests already used it. The price is some power, which the
+expanded calibration records: with 1000 bars and a one-bar rank IC of about 0.04, it is 99% at
+$h=5$ for both tests.
+
+### Short histories
+
+The horizon cap leaves few terms when the history is short relative to the horizon: 250 ICs at
+$h=20$ give $\nu=6$. The calibration finds the size still close to 5% there, but the t tails are
+heavy and the power low. For a one-bar rank IC of about 0.04 with scores of persistence 0.7, the
+test rejects in 14% of samples of 250 bars at $h=20$, and in 57% with 1000 bars; the former
+test rejected in 26% and 64%, partly because it also rejected too often under the null. Treat a
+test with fewer than about ten degrees of freedom as a rough guide, and prefer more bars or a
+shorter horizon.
 
 ## Time-series intervals: paired circular blocks
 
@@ -243,17 +277,19 @@ The current [calibration suite][calibration] contains:
 
 | Experiment | Design | Scope of evidence |
 | --- | --- | --- |
-| Newey–West null tests | 2000 replications; 512 retained Gaussian AR(1) observations; persistence 0 or 0.5; 16 lags | Mean inference for those scalar processes; an upper rejection bound allowing 0.03 excess above 0.05 |
+| EWC null tests of a mean | 2000 replications; 512 retained Gaussian AR(1) observations; persistence 0 or 0.5; 25 terms | Mean inference for those scalar processes; an upper rejection bound allowing 0.015 excess above 0.05 |
+| Cross-sectional mean IC with overlapping labels | 2000 replications; 500 bars, 20 assets; score persistence 0.95; independent returns with a common shock and unequal volatilities; horizons 1, 5 and 20; complete, or with 10% of the ICs and a 25-bar outage missing | Size of the cross-sectional rank-IC test; an upper rejection bound allowing 0.015 excess in each of six checks; the former Newey–West rule must fail it |
 | EWC null test | 2000 independent Gaussian series of length 128; 8 terms | The Gaussian mean case and its t reference distribution |
 | Expanded EWC test | 10000 Gaussian series of length 512; 16 terms; null and mean shift 0.3 | Rejection and power in that location model |
 | Expanded paired bootstrap | 2000 replications; 60 bars, two assets, common return shocks; independent scores; blocks of 3 and 200 draws | Coverage and availability of the equal-asset Spearman interval in that design; an upper noncoverage bound allowing 0.04 excess |
+| Expanded cross-sectional pipeline | 1000 replications per design; prices of 20 assets over 250 or 1000 bars; score persistence 0, 0.7 or 0.95; horizons 1, 5 and 20; labels and summary from the library; and a predictive alternative | Size of the cross-sectional test from prices to summary, with bounds allowing 0.015 excess at 1000 bars and 0.03 at 250; power at the alternative |
 
-The last two experiments are marked `slow` and run with `--extended`. Binomial bounds account for
+The last three experiments are marked `slow` and run with `--extended`. Binomial bounds account for
 Monte Carlo error; at a rejection probability of 0.05, 2000 replications have standard error
 $\sqrt{0.05(1-0.05)/2000}\approx0.0049$. The bootstrap's 200 draws per replication are not 200
 additional independent experiments.
 
-These checks do not establish nominal coverage or test size for arbitrary overlapping horizons,
+These checks do not establish nominal coverage or test size for arbitrary horizons and persistence,
 heavy tails, informative gaps, fitted signals or changing regimes. In particular, the Gaussian
 EWC mean experiment does not calibrate the complete time-series rank-IC pipeline. See the
 [testing guide][testing] for the distinction between formula verification and statistical

@@ -15,11 +15,17 @@ from alphatonic.signal_persistence import TABLES as PERSISTENCE_TABLES
 from alphatonic.signal_persistence import PersistenceEvaluation
 from alphatonic.time_series import TABLES, TimeSeriesEvaluation
 
-FORMAT_VERSION = 5
-"""Format 5 adds the t-tests to the time-series `assets` and `summary` tables, and format 4
-gzips the tables. Formats 1 to 4 remain readable: their time-series tables load without the
-t-test columns, and formats 1 to 3 wrote plain CSV."""
-READABLE_FORMATS = (1, 2, 3, 4, 5)
+FORMAT_VERSION = 6
+"""Format 6 tests the cross-sectional mean IC with the EWC t-test, so its `summary` table has
+`hac_dof` and `hac_t` where earlier formats had the Newey-West `hac_lags` and `hac_z`. Format 5
+adds the t-tests to the time-series `assets` and `summary` tables, and format 4 gzips the tables.
+Formats 1 to 5 remain readable: their tables load as they were saved, with the Newey-West columns,
+and without the time-series t-test columns before format 5; formats 1 to 3 wrote plain CSV."""
+READABLE_FORMATS = (1, 2, 3, 4, 5, 6)
+RETIRED_OPTIONS = ("mode", "hac_lags")
+"""Options that older formats may hold and that current evaluations no longer take: `mode`, which
+selected one analysis, and `hac_lags`, the Newey-West lags of the cross-sectional test before
+format 6. They are dropped from the configuration on load; the tables keep what they computed."""
 METADATA = "evaluation.json"
 PERIODS = "ic_by_timestamp.csv"
 SUMMARY = "ic_summary.csv"
@@ -126,9 +132,13 @@ def load(directory: Path, config: EvaluationConfig | None = None) -> Evaluation:
             raise ValueError(
                 f"{directory / METADATA} not found; pass the EvaluationConfig the tables came from"
             )
-        # Older formats could select one analysis. Preserve their tables as saved, while
-        # removing the retired option from the configuration used by current evaluations.
-        stored = {key: value for key, value in metadata["config"].items() if key != "mode"}
+        # Preserve the tables of older formats as saved, while removing the retired options from
+        # the configuration used by current evaluations.
+        stored = {
+            key: value
+            for key, value in metadata["config"].items()
+            if key not in RETIRED_OPTIONS or metadata["format_version"] >= 6
+        }
         if metadata["format_version"] == 1:
             # Format 1 predates the target options: every label was the forward return.
             time_series = {**stored.get("time_series", {}), "target": "return"}

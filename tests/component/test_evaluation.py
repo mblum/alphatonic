@@ -23,7 +23,7 @@ def test_options_equivalent_ic_order_metrics_and_export(panel, config):
     assert {"cs", "ts", "persistence"} == {key.split(".")[0] for key in metrics}
     doc = a.to_dict()
     json.dumps(doc, allow_nan=False)
-    assert doc["format"] == "alphatonic.evaluation" and doc["format_version"] == 1
+    assert doc["format"] == "alphatonic.evaluation" and doc["format_version"] == 2
     assert doc["bar_seconds"] == 86400
     for name, table in [("periods", a.periods), ("summary", a.summary), ("quantiles", a.quantiles)]:
         stored = doc["cross_section"][name]

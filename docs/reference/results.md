@@ -44,9 +44,12 @@ One row per horizon (ascending) and method; every statistic that cannot be compu
 | `mean_pair_coverage`, `mean_n_pairs` | Averages over all timestamps. |
 | `mean`, `std`, `positive_fraction` | Over valid timestamps, with equal weights. |
 | `ic_ir` | `mean / std`, not annualised. |
-| `hac_lags` | Lags used: `max(horizon − 1, L)`, where `L` is the `hac_lags` option or, by default, `floor(4·(n/100)^(2/9))` for `n` valid periods. |
-| `hac_se`, `hac_z`, `hac_p_value` | Newey–West standard error of the mean, z-statistic and two-sided normal p-value. |
-| `ci95_lower`, `ci95_upper` | `mean ± 1.96·hac_se`. |
+| `hac_dof` | Degrees of freedom of the test: the number of cosine terms, `min(floor(0.4·T^(2/3)), floor(T / (2·horizon)))` for the `T` timestamps from the first to the last valid IC. 0 when `T` is below 4 or below `2·horizon`. |
+| `hac_se`, `hac_t`, `hac_p_value` | Equal-weighted cosine standard error of the mean, `mean / hac_se`, and the two-sided p-value from Student's t with `hac_dof` degrees of freedom. `NaN` with fewer than two valid timestamps, no variation, or `hac_dof` 0. |
+| `ci95_lower`, `ci95_upper` | `mean ± t·hac_se`, with `t` the 97.5% quantile of Student's t with `hac_dof` degrees of freedom. |
+
+Evaluations saved in formats 1 to 5 load with the summary they were saved with: `hac_lags` and
+the Newey–West `hac_se`, `hac_z`, `hac_p_value` and `mean ± 1.96·hac_se` interval.
 
 ### `quantiles`
 
@@ -135,8 +138,10 @@ allow_nan=False)`:
 - a table is an object of equally long columns, `{"column": [value, ...]}`, named and ordered as
   in the table above, so `pandas.DataFrame(table)` rebuilds it.
 
-Each document starts with `format` and `format_version` (1). Fields may be added within a version;
-renaming, removing or reinterpreting one increments it.
+Each document starts with `format` and `format_version` (2, whose cross-sectional `summary` has
+`hac_dof` and `hac_t` in place of version 1's `hac_lags` and `hac_z`, and whose board has `cs_t` in
+place of `cs_z`). Fields may be added within a version; renaming, removing or reinterpreting one
+increments it.
 
 ### `Evaluation.to_dict()`
 
@@ -172,10 +177,10 @@ assets, horizons and rolling windows: 30 assets, three horizons and 1,500 daily 
 
 Each trial carries the record's `id`, `created_at`, `signal`, `family`, `summary`, `parameters`,
 `note`, `sample`, `start`, `end`, `horizons`, `delay` and `bar_seconds`; the board's `assets` (a
-count), `cs_ic`, `cs_z`, `cs_p`, `adjusted_p`, `ts_ic`, `ts_t`, `ts_p`, `ts_adjusted_p`,
+count), `cs_ic`, `cs_t`, `cs_p`, `adjusted_p`, `ts_ic`, `ts_t`, `ts_p`, `ts_adjusted_p`,
 `ts_cosine`, `ts_cosine_t`, `ts_cosine_p`, `ts_cosine_adjusted_p`, `ts_timing`, `trials` and
 `holdout_uses` at the document's horizon; the 95% interval of `cs_ic` as `cs_ci_lower` and
-`cs_ci_upper` (the Newey–West normal-approximation interval of the evaluation, null where it has no
+`cs_ci_upper` (the t-test interval of the evaluation, null where it has no
 inference at that horizon); the 95% block-bootstrap intervals of the mean over assets of `ts_ic` as
 `ts_ci_lower` and `ts_ci_upper`, and of `ts_cosine` as `ts_cosine_ci_lower` and
 `ts_cosine_ci_upper` (null where the bootstrap was off or had too few draws); its `context` as an object; and `files`, the paths of its
@@ -186,7 +191,7 @@ neither a stored tearsheet nor tables to draw one from.
 
 | Path | Contents |
 | --- | --- |
-| `evaluation.json` | `format_version` (5, which adds the `hac_*` columns to the time-series `assets` and `summary` tables; formats 1 to 4 remain readable, without those columns: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
+| `evaluation.json` | `format_version` (6, whose cross-sectional `summary` has the t-test columns `hac_dof` and `hac_t` in place of the Newey–West `hac_lags` and `hac_z`; formats 1 to 5 remain readable, with the summary they were saved with and without the retired `hac_lags` option; format 5 added the `hac_*` columns to the time-series `assets` and `summary` tables, which formats 1 to 4 lack: format 4 gzips the tables, formats 1 to 3 wrote plain CSV files, and format 1 is read with `return` targets, which it predates), `alphatonic_version`, the configuration, the window (`start`, `end`) and `bar_seconds` (null for irregular grids). |
 | `ic_by_timestamp.csv.gz`, `ic_summary.csv.gz`, `cs_quantiles.csv.gz` | `periods`, `summary`, `quantiles`. |
 | `persistence_periods.csv.gz`, `persistence_quantiles.csv.gz`, `persistence_assets.csv.gz`, `persistence_summary.csv.gz` | Signal persistence tables, written for new evaluations. |
 | `ic_monthly.csv.gz` | The mean and count of `spearman` and `pearson` IC per horizon and UTC month. |
@@ -223,8 +228,8 @@ without `family` is counted under its `signal`.
 | `metrics` | The flat metrics above. |
 
 `Study.board(horizon)` has one row per trial, indexed by `id`: `created_at`, `signal`, `family`,
-`parameters`, `sample`, `start`, `end`, `assets` (a count), `bar`, `horizon`, then `cs_ic`, `cs_z`
-and `cs_p` (mean cross-sectional Spearman IC, its Newey–West z-statistic and p-value), `adjusted_p`
+`parameters`, `sample`, `start`, `end`, `assets` (a count), `bar`, `horizon`, then `cs_ic`, `cs_t`
+and `cs_p` (mean cross-sectional Spearman IC, its t-statistic and p-value), `adjusted_p`
 (`cs_p` times `trials`, at most 1), `ts_ic`, `ts_t`, `ts_p` and `ts_adjusted_p` (mean time-series
 Spearman IC, its t-statistic, its p-value, and that p-value times `trials`, at most 1), `ts_cosine`,
 `ts_cosine_t`, `ts_cosine_p` and `ts_cosine_adjusted_p` (the same for the cosine), `ts_timing` (the

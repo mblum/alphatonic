@@ -49,7 +49,7 @@ code's version next to alphatonic's.
 
 ```python
 board = study.board()
-print(board[["parameters", "cs_ic", "cs_z", "cs_p", "adjusted_p", "trials"]].round(4))
+print(board[["parameters", "cs_ic", "cs_t", "cs_p", "adjusted_p", "trials"]].round(4))
 ```
 
 `trials` counts the trials of the same family, across all parameters and both samples, and
@@ -141,7 +141,7 @@ each row says its own beside the name, because a horizon of 24 bars is a day of 
 month of daily ones. A holdout trial carries a badge, with the number of looks when its family has
 had more than one.
 
-The page opens on the overview: the cross-sectional rank IC, its z-statistic and its p-value times
+The page opens on the overview: the cross-sectional rank IC, its t-statistic and its p-value times
 the family's trial count (`p × trials`); the time-series rank IC and the cosine IC, each with its
 `p × trials`; and the family's trial count. A `p × trials` at or below 0.05 is bold, to be found,
 not to be believed. The buttons above the table switch to the columns of one analysis, which add
@@ -150,13 +150,13 @@ each estimate's 95% interval, or to all of them:
 | View | Columns | `show` |
 |---|---|---|
 | Overview | each estimate with its `p × trials`, and the trial count | (absent) |
-| Cross-sectional | rank IC, 95% interval, z, p, `p × trials`, trials, sample | `cs,testing` |
+| Cross-sectional | rank IC, 95% interval, t, p, `p × trials`, trials, sample | `cs,testing` |
 | Time-series | rank IC, 95% interval, t, p, `p × trials`, trials, sample | `ts,testing` |
 | Cosine | cosine IC, 95% interval, t, p, `p × trials`, timing part, trials, sample | `cosine,testing` |
 | All | every column; the table then scrolls sideways | `cs,ts,cosine,testing` |
 
 The data of a trial (window, bar length, assets, your `context`, creation time) are in the details
-of its row, not in a column. The cross-sectional interval is the Newey–West normal interval; the
+of its row, not in a column. The cross-sectional interval is the t-test interval; the
 time-series ones are block-bootstrap intervals of the mean over assets, and are a dash when the
 bootstrap was off. `show` in the address takes any combination of the group names `cs`, `ts`,
 `cosine` and `testing`: `?show=ts` lists the signal and the time-series group, and `?show=` the

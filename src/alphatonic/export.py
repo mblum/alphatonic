@@ -16,9 +16,11 @@ from typing import Any, Final
 import numpy as np
 import pandas as pd
 
-FORMAT_VERSION: Final = 1
+FORMAT_VERSION: Final = 2
 """Version of the layout of both documents. Fields may be added within a version; a change that
-renames, removes or reinterprets one increments it."""
+renames, removes or reinterprets one increments it. Version 2 tests the cross-sectional mean IC
+with the EWC t-test: its summary has `hac_dof` and `hac_t` in place of `hac_lags` and `hac_z`, and
+a study's board has `cs_t` in place of `cs_z`."""
 
 Json = None | bool | int | float | str | list["Json"] | dict[str, "Json"]
 """A value `json.dumps` writes as it is."""

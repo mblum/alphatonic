@@ -2,8 +2,8 @@
 
 Pass a factor (scores) and prices to [`evaluate`][alphatonic.evaluate] to measure how well the
 scores rank assets at each timestamp (cross-sectional IC) and predict each asset's own returns
-over time (time-series IC), with Newey-West and block-bootstrap uncertainty, explicit reasons
-for every undefined statistic, and an offline HTML tearsheet.
+over time (time-series IC), with t-tests that allow for overlapping labels, block-bootstrap
+intervals, explicit reasons for every undefined statistic, and an offline HTML tearsheet.
 """
 
 from importlib.metadata import PackageNotFoundError, version

@@ -64,7 +64,6 @@ def config():
     return EvaluationConfig(
         horizons=(1, 3),
         min_assets=3,
-        hac_lags=2,
         quantiles=3,
         persistence={"lags": (1, 3, 200)},
         time_series={

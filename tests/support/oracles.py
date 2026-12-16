@@ -1,5 +1,6 @@
 """Scalar mathematical references, deliberately independent of package helpers."""
 
+from fractions import Fraction
 from math import fsum, sqrt
 
 import numpy as np
@@ -88,19 +89,26 @@ def _finite(values, last):
     return [i for i in range(last + 1) if np.isfinite(values[i])]
 
 
-def hac(values, lags):
-    valid = [v for v in values if np.isfinite(v)]
+def ewc_mean_test(values, horizon):
+    """The EWC t-test of a mean IC, from its definition: `(dof, se, t)`, or `dof` alone.
+
+    The rows from the first to the last finite value are kept in place; missing ones contribute
+    zero after centring. The terms are the largest `j` with `j <= 0.4 * T ** (2 / 3)`, capped at
+    `T // (2 * horizon)`.
+    """
+    present = [i for i, v in enumerate(values) if np.isfinite(v)]
+    span = list(values[present[0] : present[-1] + 1]) if present else []
+    rows = len(span)
+    terms = sum(1 for j in range(1, rows + 1) if Fraction(j) ** 3 <= Fraction(2, 5) ** 3 * rows**2)
+    dof = min(terms, rows // (2 * horizon))
+    valid = [v for v in span if np.isfinite(v)]
     n = len(valid)
+    if dof < 1 or n < 2:
+        return dof, None, None
     mean = fsum(valid) / n
-    scores = [v - mean if np.isfinite(v) else 0 for v in values]
-    meat = fsum(v * v for v in scores)
-    for lag in range(1, lags + 1):
-        meat += (
-            2
-            * (1 - lag / (lags + 1))
-            * fsum(scores[t] * scores[t - lag] for t in range(lag, len(scores)))
-        )
-    return sqrt(max(0, meat) / (n * (n - 1)))
+    centred = np.array([[v - mean if np.isfinite(v) else 0.0] for v in span])
+    se = sqrt(rows * ewc(centred, dof)[0]) / n
+    return dof, se, mean / se
 
 
 def ewc(values, dof):

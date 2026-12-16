@@ -219,10 +219,6 @@ class EvaluationConfig(BaseModel):
     quantiles: int = Field(default=5, ge=2)
     """Number of score buckets in the quantile response tables."""
 
-    hac_lags: int | None = Field(default=None, ge=0)
-    """Newey-West lags for the cross-sectional mean IC. At least `horizon - 1` are always used.
-    Default: `floor(4 * (n / 100) ** (2 / 9))`."""
-
     target: Target = "return"
     """Label of the cross-sectional IC: the forward `return`, or `vol_scaled`, the forward return
     divided by the asset's ex-ante volatility over the horizon (a risk-adjusted IC). The
@@ -249,6 +245,17 @@ class EvaluationConfig(BaseModel):
 
     time_series: TimeSeriesOptions = Field(default_factory=TimeSeriesOptions)
     """Options of the time-series evaluation."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_removed(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "hac_lags" in data:
+            raise ValueError(
+                "hac_lags has been removed: the cross-sectional mean IC is now tested with the "
+                "equal-weighted cosine (EWC) t-test, whose number of terms follows from the "
+                "horizon and the number of bars, as in the time-series analysis; drop the option"
+            )
+        return data
 
     @field_validator("start", "end", mode="before")
     @classmethod

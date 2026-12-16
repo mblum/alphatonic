@@ -140,7 +140,7 @@
           {% elif key in ('ts_p', 'ts_cosine_p') %}<td class="number subtle">{{ p_value(trial[key]) }}</td>
           {% elif key in ('adjusted_p', 'ts_adjusted_p', 'ts_cosine_adjusted_p') %}{% if trial[key] is not none and trial[key] <= significant %}<td class="number"><strong>{{ p_value(trial[key]) }}</strong></td>{% else %}<td class="number subtle">{{ p_value(trial[key]) }}</td>{% endif %}
           {% elif key.startswith('ts_') %}<td class="number">{{ number(trial[key], 4) }}</td>
-          {% elif key == 'cs_z' %}<td class="number subtle">{{ number(trial.cs_z, 2) }}</td>
+          {% elif key == 'cs_t' %}<td class="number subtle">{{ number(trial.cs_t, 2) }}</td>
           {% elif key == 'cs_p' %}<td class="number subtle">{{ p_value(trial.cs_p) }}</td>
           {% elif key == 'trials' %}<td class="number subtle">{{ trial.trials }}</td>
           {% elif key == 'sample' %}<td>{{ sample(trial) }}</td>
